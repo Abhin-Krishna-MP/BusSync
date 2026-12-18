@@ -1,0 +1,38 @@
+[
+  {
+    "userId": "000000000000000000000001",
+    "roles": ["student"],
+    "scope": {
+      "institutionId": "000000000000000000000010",
+      "serviceIds": ["000000000000000000000020"],
+      "capabilities": []
+    }
+  },
+  {
+    "userId": "000000000000000000000002",
+    "roles": ["staff"],
+    "scope": {
+      "institutionId": "000000000000000000000010",
+      "serviceIds": ["000000000000000000000020"],
+      "capabilities": []
+    }
+  },
+  {
+    "userId": "000000000000000000000003",
+    "roles": ["admin"],
+    "scope": {
+      "institutionId": "000000000000000000000010",
+      "serviceIds": [],
+      "capabilities": []
+    }
+  },
+  {
+    "userId": "000000000000000000000004",
+    "roles": ["driver"],
+    "scope": {
+      "institutionId": "000000000000000000000010",
+      "serviceIds": ["000000000000000000000020"],
+      "capabilities": []
+    }
+  }
+]

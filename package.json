@@ -1,0 +1,39 @@
+{
+  "name": "busync",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": "^22.17.0 || ^24.0.0",
+    "npm": ">=10.9.2"
+  },
+  "packageManager": "npm@10.9.2",
+  "scripts": {
+    "dev": "concurrently --kill-others --names api,web \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:web": "npm run dev --workspace=@busync/web",
+    "dev:api": "npm run dev --workspace=@busync/api",
+    "build:shared": "npm run build -w @busync/geo -w @busync/contracts",
+    "build": "npm run build:shared && npm run build -w @busync/web -w @busync/api",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "npm run build:shared && npm run typecheck --workspaces --if-present && tsc -p tests/tsconfig.json",
+    "pretest": "npm run build:shared",
+    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "format": "prettier --write apps packages scripts tests .github package.json eslint.config.mjs",
+    "seed:dev": "node --env-file-if-exists=.env scripts/seed/dev.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.5",
+    "concurrently": "9.2.5",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "prettier": "2.8.8",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.69.0"
+  }
+}

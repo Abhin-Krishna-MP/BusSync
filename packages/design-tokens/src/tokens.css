@@ -1,0 +1,29 @@
+:root {
+  --color-background: #f6f5ef;
+  --color-surface: #ffffff;
+  --color-ink: #17251f;
+  --color-muted: #465a51;
+  --color-border: #d4ded6;
+  --color-brand: #174d3b;
+  --color-brand-soft: #e6eee8;
+  --color-success: #246145;
+  --color-warning: #825516;
+  --color-error: #9c352b;
+  --color-info: #28547d;
+
+  --font-body: 'DM Sans', system-ui, sans-serif;
+  --font-display: 'Instrument Serif', Georgia, serif;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 1rem;
+  --radius-lg: 1.5rem;
+  --breakpoint-tablet: 48rem;
+  --breakpoint-desktop: 64rem;
+}

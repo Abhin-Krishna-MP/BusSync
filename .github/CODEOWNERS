@@ -1,0 +1,28 @@
+# Placeholder GitHub handles. Replace both with collaborators who have repository access.
+# The last matching pattern wins.
+* @developer-a
+
+/apps/api/src/modules/auth/ @developer-b
+/apps/api/src/modules/users/ @developer-b
+/apps/api/src/modules/assignments/ @developer-b
+/apps/api/src/modules/leave/ @developer-b
+/apps/api/src/modules/manifests/ @developer-b
+/apps/api/src/modules/communities/ @developer-b
+/apps/api/src/modules/announcements/ @developer-b
+/apps/api/src/modules/notifications/ @developer-b
+/apps/api/src/modules/reports/ @developer-b
+/apps/api/src/modules/audit/ @developer-b
+/apps/api/src/middleware/auth/ @developer-b
+/apps/api/src/middleware/authorize/ @developer-b
+/apps/api/src/infrastructure/push/ @developer-b
+
+/apps/web/ @developer-b
+/apps/web/vercel.json @developer-a
+/apps/web/src/features/transport/ @developer-a
+
+/packages/contracts/src/people/ @developer-b
+/packages/contracts/src/engagement/ @developer-b
+/packages/design-tokens/ @developer-b
+/tests/people/ @developer-b
+/tests/engagement/ @developer-b
+/scripts/import/ @developer-b
