@@ -1,3 +1,4 @@
+import { API_BASE_PATH } from '@busync/contracts';
 import { z } from 'zod';
 
 const httpUrl = z.url({ protocol: /^https?$/ });
@@ -27,5 +28,5 @@ export function loadPublicConfig(env: ImportMetaEnv = import.meta.env) {
     throw new Error(`Invalid public web configuration: ${keys}`);
   }
 
-  return config.data;
+  return { ...config.data, VITE_API_URL: config.data.VITE_API_URL ?? API_BASE_PATH };
 }

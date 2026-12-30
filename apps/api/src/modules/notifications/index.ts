@@ -237,7 +237,7 @@ export function createNotifications(
           title: 'Bus approaching your stop',
           message: 'Your bus is nearing your pickup stop. Check the current journey.',
           severity: 'info',
-          href: '/student',
+          href: `/student/track/${tripId}`,
           expiresAt: new Date(now.getTime() + 30 * 60_000),
         })),
       );

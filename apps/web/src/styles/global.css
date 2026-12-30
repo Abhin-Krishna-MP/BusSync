@@ -537,13 +537,26 @@ img {
   outline-offset: 3px;
   flex-shrink: 0;
 }
-.journey-card .journey-button {
+.journey-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
   margin-top: auto;
+}
+.journey-card .journey-button {
   background: var(--color-accent);
   color: var(--color-brand-dark);
 }
 .journey-card .journey-button:hover {
   background: #e4f8cb;
+}
+.journey-card .journey-secondary {
+  color: var(--color-rail-text);
+  background: transparent;
+  border-color: rgb(179 205 224 / 46%);
+}
+.journey-card .journey-secondary:hover {
+  background: rgb(179 205 224 / 15%);
 }
 .shortcut-panel > a,
 .group-button {
@@ -1392,7 +1405,7 @@ td .text-button {
   .workspace .journey-card {
     padding: 1.1rem;
   }
-  .journey-card .journey-button {
+  .journey-actions {
     margin-top: 0.4rem;
   }
   .composer {

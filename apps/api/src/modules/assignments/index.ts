@@ -362,27 +362,66 @@ export function createAssignments(
   router.get('/me/transport', async (_request, response) => {
     const principal = actor(response);
     const institutionId = institutionOf(principal);
-    const rows = await current(institutionId, principal.userId, localDate());
-    const services = transport && rows.length ? await transport.services(institutionId) : [];
-    const candidates = ((await transport?.upcoming?.(principal)) ?? [])
-      .filter((trip) => trip.institutionId === institutionId && trip.serviceDate >= localDate())
-      .slice(0, 30);
-    const days = new Map<string, Promise<Assignment[]>>();
-    const decisions = await Promise.all(
+    const today = localDate();
+    const rows = await current(institutionId, principal.userId, today);
+    const assignedServiceIds =
+      principal.roles.includes('student') && transport?.upcoming
+        ? await (
+            await assignments()
+          ).distinct('serviceId', {
+            institutionId,
+            studentId: principal.userId,
+            $or: [{ activeTo: { $exists: false } }, { activeTo: { $gte: today } }],
+          })
+        : [];
+    const queryScope = {
+      ...principal,
+      scope: {
+        ...principal.scope,
+        serviceIds: [...new Set([...principal.scope.serviceIds, ...assignedServiceIds])],
+      },
+    };
+    const candidates = ((await transport?.upcoming?.(queryScope)) ?? []).filter(
+      (trip) => trip.institutionId === institutionId && trip.serviceDate >= today,
+    );
+    const services =
+      transport && (rows.length || candidates.length)
+        ? await transport.services(institutionId)
+        : [];
+    const days = new Map([[today, Promise.resolve(rows)]]);
+    const journeys = await Promise.all(
       candidates.map(async (trip) => {
         if (!days.has(trip.serviceDate))
-          days.set(
-            trip.serviceDate,
-            trip.serviceDate === localDate()
-              ? Promise.resolve(rows)
-              : current(institutionId, principal.userId, trip.serviceDate),
-          );
-        return (await days.get(trip.serviceDate))?.some(
+          days.set(trip.serviceDate, current(institutionId, principal.userId, trip.serviceDate));
+        const match = (await days.get(trip.serviceDate))?.find(
           (row) => row.serviceId === trip.serviceId && row.direction === trip.direction,
         );
+        if (!match) return null;
+        const service = services.find(({ id }) => id === trip.serviceId);
+        const pickupStopId = trip.stopIds.includes(match.stopId) ? match.stopId : undefined;
+        const stop = service?.stops[trip.direction]?.find(({ id }) => id === pickupStopId);
+        const details = journeyPresentationSchema.safeParse(trip.presentation);
+        return {
+          id: trip.id,
+          institutionId,
+          serviceId: trip.serviceId,
+          serviceDate: trip.serviceDate,
+          direction: trip.direction,
+          status: trip.status,
+          plannedStartAt: trip.plannedStartAt,
+          stopIds: trip.stopIds,
+          pickupStopId,
+          canTrack: rows.some(
+            (row) => row.serviceId === trip.serviceId && row.direction === trip.direction,
+          ),
+          presentation: {
+            ...details.data,
+            serviceName: details.data?.serviceName ?? service?.name,
+            stopName: pickupStopId ? details.data?.stopName ?? stop?.name : undefined,
+          },
+        };
       }),
     );
-    const journeys = candidates.filter((_trip, index) => decisions[index]);
     sendData(response, {
       assignments: rows.map((row) => {
         const service = services.find(({ id }) => id === row.serviceId);
@@ -392,43 +431,7 @@ export function createAssignments(
           stopName: service?.stops[row.direction]?.find(({ id }) => id === row.stopId)?.name,
         };
       }),
-      journeys: journeys.map(
-        ({
-          id,
-          institutionId,
-          serviceId,
-          serviceDate,
-          direction,
-          status,
-          plannedStartAt,
-          stopIds,
-          presentation,
-        }) => {
-          const service = services.find((item) => item.id === serviceId);
-          const stop = service?.stops[direction]?.find((item) =>
-            rows.some(
-              (row) =>
-                row.serviceId === serviceId &&
-                row.direction === direction &&
-                row.stopId === item.id,
-            ),
-          );
-          const details = journeyPresentationSchema.safeParse(presentation);
-          return {
-            id,
-            institutionId,
-            serviceId,
-            serviceDate,
-            direction,
-            status,
-            plannedStartAt,
-            stopIds,
-            presentation: details.success
-              ? { serviceName: service?.name, stopName: stop?.name, ...details.data }
-              : { serviceName: service?.name, stopName: stop?.name },
-          };
-        },
-      ),
+      journeys: journeys.filter((trip) => trip !== null).slice(0, 30),
       connected: transport !== undefined,
     });
   });

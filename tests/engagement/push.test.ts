@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import test from 'node:test';
+import { createFcmSender } from '../../apps/api/src/infrastructure/push/index.js';
 import { createServiceAccountFcmSender } from '../../apps/api/src/infrastructure/push/service-account.js';
 
 test('FCM exchanges and caches a signed assertion, refreshes a rejected token, and detects stale devices', async () => {
@@ -74,4 +75,36 @@ test('FCM exchanges and caches a signed assertion, refreshes a rejected token, a
     'Bearer synthetic-access-1',
     'Bearer synthetic-access-2',
   ]);
+});
+
+test('FCM works with an HTTP development origin and only adds trusted HTTPS links', async () => {
+  const payloads: unknown[] = [];
+  const options = {
+    projectId: 'busync-fixture',
+    accessToken: async () => 'synthetic-access',
+    fetch: (async (_input, init) => {
+      assert.ok(typeof init?.body === 'string');
+      payloads.push(JSON.parse(init.body));
+      return Response.json({});
+    }) satisfies typeof fetch,
+  };
+  const web = { token: 'test-token', platform: 'web' as const };
+  const android = { ...web, platform: 'android' as const };
+  const notice = { title: 'Busync update', href: '/student/track' };
+  const local = createFcmSender({ ...options, webOrigin: 'http://localhost:5173' });
+  const hosted = createFcmSender({ ...options, webOrigin: 'https://busync.example' });
+  assert.equal(await local.send(web, notice), 'accepted');
+  assert.equal(await hosted.send(android, notice), 'accepted');
+  assert.equal(await hosted.send(web, { ...notice, href: '//other.example/track' }), 'accepted');
+  assert.equal(await hosted.send(web, notice), 'accepted');
+  assert.deepEqual(
+    payloads.map((payload) => (payload as { message: { webpush?: unknown } }).message.webpush),
+    [
+      undefined,
+      undefined,
+      undefined,
+      { fcm_options: { link: 'https://busync.example/student/track' } },
+    ],
+  );
+  assert.throws(() => createFcmSender({ ...options, webOrigin: 'https://busync.example/path' }));
 });

@@ -16,7 +16,7 @@ Open [Busync on localhost](http://localhost:5173). Use the password `BusyncDemo2
 
 The demo listens on API port 3017 and uses `busync_preview_local` on the loopback MongoDB port 27017. For a different MongoDB port, set `BUSYNC_DEMO_MONGODB_URI` in the environment or the gitignored root `.env.local`. Use a loopback address and a database named `busync_preview_*`. Set `BUSYNC_DEV_API_PORT` and `BUSYNC_DEMO_WEB_PORT` if either port is occupied. The launcher stores the demo MFA key in the gitignored `data/` directory. To use a custom demo password, set `BUSYNC_PREVIEW_PASSWORD` and use a fresh demo database.
 
-The normal Vite app proxies `/api/v1` to `BUSYNC_DEV_API_PORT`, then `API_PORT`, then 3017. Use `VITE_API_URL` when connecting to an explicitly configured API endpoint. The demo command uses the same-origin proxy.
+The normal Vite app proxies `/api/v1` to `BUSYNC_DEV_API_PORT`, then `API_PORT`, then 3000. Use `VITE_API_URL` when connecting to an explicitly configured API endpoint. The demo uses the same-origin proxy and mounts the merged Busync API, including the assigned journey tracker. It seeds a scheduled journey and route without simulating live GPS.
 
 Run `npm run lint`, `npm run typecheck`, and `npm run build`. To include the transactional HTTP workflow test, set `BUSYNC_TEST_MONGODB_URI` before running `npm test`. The test creates and removes its own `busync_test_*` database.
 

@@ -19,7 +19,7 @@ import {
 import { json, useIdentity } from '../identity/session';
 import { noticesSchema } from '../notifications/data';
 import { PushSettings } from '../notifications/push-settings';
-import { institutionSchema, myTransportSchema, optionsSchema } from './data';
+import { institutionSchema, journeyLocationSchema, myTransportSchema, optionsSchema } from './data';
 import { Destination } from './destination';
 
 const requestsSchema = z.array(changeRequestSchema);
@@ -34,13 +34,21 @@ export function StudentHome() {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned))[0];
   const upcoming = transport.data?.journeys
     .filter(({ status }) => status !== 'completed')
-    .sort((a, b) => a.plannedStartAt.localeCompare(b.plannedStartAt))[0];
-  const stop = transport.data?.assignments.find(
-    (row) => row.serviceId === upcoming?.serviceId && row.direction === upcoming?.direction,
-  );
+    .sort((a, b) => {
+      const active = Number(b.status === 'in_progress') - Number(a.status === 'in_progress');
+      const cancelled = Number(a.status === 'cancelled') - Number(b.status === 'cancelled');
+      return active || cancelled || a.plannedStartAt.localeCompare(b.plannedStartAt);
+    })[0];
   const presentation = upcoming?.presentation;
-  const observation = presentation?.observedAt;
   const liveTrip = upcoming?.status === 'in_progress';
+  const trackPath = upcoming?.canTrack ? (`/student/track/${upcoming.id}` as const) : undefined;
+  const tracking = useResource(
+    liveTrip && trackPath ? `/trips/${upcoming.id}/location` : null,
+    journeyLocationSchema,
+    15_000,
+  );
+  const observation = tracking.data?.point?.capturedAt ?? presentation?.observedAt;
+  const location = tracking.data?.state ?? presentation?.locationState;
   const observedAt = observation ? Date.parse(observation) : 0;
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -51,16 +59,15 @@ export function StudentHome() {
     return () => window.clearTimeout(timer);
   }, [liveTrip, observedAt]);
   const age = Math.max(clock, Date.now()) - observedAt;
-  const fresh = liveTrip && presentation?.locationState === 'live' && age >= 0 && age <= 45_000;
+  const fresh = liveTrip && location === 'live' && age >= 0 && age < 45_000;
   const eta =
     fresh &&
     presentation?.stopEta &&
-    presentation.stopEta.stopId === stop?.stopId &&
+    presentation.stopEta.stopId === upcoming.pickupStopId &&
     Date.parse(presentation.stopEta.earliest) <= Date.parse(presentation.stopEta.latest) &&
     Date.parse(presentation.stopEta.latest) >= Date.now()
       ? presentation.stopEta
       : undefined;
-  const location = presentation?.locationState;
   const locationLabel = {
     live: fresh ? 'Live update' : 'Last known update',
     stale: 'Last known update',
@@ -99,9 +106,7 @@ export function StudentHome() {
           </div>
           <h2>
             {upcoming
-              ? presentation?.serviceName ??
-                stop?.serviceName ??
-                `${label(upcoming.direction)} service`
+              ? presentation?.serviceName ?? `${label(upcoming.direction)} service`
               : transport.loading
               ? 'Checking your schedule'
               : 'No upcoming journey'}
@@ -112,9 +117,7 @@ export function StudentHome() {
                 <span className="route-point" aria-hidden="true" />
                 <div>
                   <p>Pickup stop</p>
-                  <strong>
-                    {presentation?.stopName ?? stop?.stopName ?? 'Pickup stop pending'}
-                  </strong>
+                  <strong>{presentation?.stopName ?? 'Pickup stop unavailable'}</strong>
                 </div>
               </div>
               <dl className="journey-timing">
@@ -162,16 +165,23 @@ export function StudentHome() {
                 : 'Contact the transport office if you need a bus assignment.'}
             </p>
           )}
-          <Link
-            className="button journey-button"
-            to={
-              upcoming
-                ? `/student/leave?date=${upcoming.serviceDate}&direction=${upcoming.direction}`
-                : '/student/leave'
-            }
-          >
-            Report non-travel <span aria-hidden="true">→</span>
-          </Link>
+          <div className="journey-actions">
+            {trackPath && (
+              <Link className="button journey-button" to={trackPath}>
+                {liveTrip ? 'Track bus' : 'View journey'} <span aria-hidden="true">→</span>
+              </Link>
+            )}
+            <Link
+              className={`button ${trackPath ? 'journey-secondary' : 'journey-button'}`}
+              to={
+                upcoming && upcoming.status !== 'cancelled'
+                  ? `/student/leave?date=${upcoming.serviceDate}&direction=${upcoming.direction}`
+                  : '/student/leave'
+              }
+            >
+              Report non-travel <span aria-hidden="true">→</span>
+            </Link>
+          </div>
         </section>
         <Panel title="Your shortcuts" className="shortcut-panel">
           <Link to="/student/communities">

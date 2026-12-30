@@ -223,11 +223,8 @@ export function createDeveloperB(options: DomainOptions) {
   );
 
   async function consumeTransportEvent(event: EventEnvelope, now = options.now?.() ?? new Date()) {
-    if (event.type === 'trip.operational_notice.requested') {
-      await announcements.consumeOperationalNotice(event, now);
-    } else {
-      await notifications.consume(event, now);
-    }
+    if (event.type === 'trip.eta.updated') await notifications.consume(event, now);
+    else await announcements.consumeOperationalNotice(event, now);
   }
 
   const stopEvents = events?.subscribe(consumeTransportEvent);

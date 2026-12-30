@@ -58,6 +58,35 @@ interface Announcement extends TenantRow, Input {
   version: number;
 }
 const capability = 'announcements.manage';
+const transportEventData = z.object({
+  status: z.string().optional(),
+  kind: z.string().optional(),
+  delayMinutes: z.number().int().positive().max(720).optional(),
+});
+
+function transportNoticeId(institutionId: string, eventId: string) {
+  return digest(`transport-notice:${institutionId}:${eventId}`).slice(0, 24);
+}
+
+function operationalNotice(envelope: EventEnvelope) {
+  if (envelope.type === 'trip.operational_notice.requested')
+    return operationalNoticeDataSchema.safeParse(envelope.data).data;
+  const details = transportEventData.safeParse(envelope.data).data;
+  if (!details) return undefined;
+  const { kind, status, delayMinutes } = details;
+  if (envelope.type === 'trip.status.changed' && status === 'cancelled')
+    return { category: 'cancellation', state: 'active' } as const;
+  if (envelope.type === 'trip.route.changed')
+    return { category: 'route_change', state: 'active' } as const;
+  if (envelope.type === 'trip.vehicle.changed')
+    return { category: 'vehicle_change', state: 'active' } as const;
+  if (kind !== 'delay' && kind !== 'breakdown') return undefined;
+  if (envelope.type === 'trip.disruption.created')
+    return { category: kind, state: 'active', delayMinutes } as const;
+  if (envelope.type === 'trip.disruption.updated' && status === 'resolved')
+    return { category: kind, state: 'resolved', delayMinutes } as const;
+  return undefined;
+}
 
 function dto(row: Announcement) {
   const {
@@ -271,11 +300,21 @@ export function createAnnouncements(
     request: string,
     transportEventId?: string,
   ) {
-    const selection = await targets(principal, input);
     const institutionId = institutionOf(principal);
+    const sourceId = transportEventId && transportNoticeId(institutionId, transportEventId);
+    if (sourceId && transportEventId) {
+      const prior = await (
+        await collection()
+      ).findOne({
+        institutionId,
+        _id: { $in: [sourceId, transportEventId] },
+      });
+      if (prior) return prior;
+    }
+    const selection = await targets(principal, input);
     const saved = await storage.transaction(async (session) => {
       const records = await collection();
-      const key = id ?? transportEventId;
+      const key = id ?? sourceId;
       const existing = key ? await records.findOne({ _id: key, institutionId }, { session }) : null;
       if (existing && transportEventId) return existing;
       if (id && !existing) throw missing();
@@ -285,8 +324,9 @@ export function createAnnouncements(
       const now = new Date();
       const { serviceIds, tripIds } = selection;
       const row: Announcement = {
-        _id: existing?._id ?? transportEventId ?? newId(),
+        _id: existing?._id ?? sourceId ?? newId(),
         institutionId,
+        ...(transportEventId && { sourceEventId: transportEventId }),
         ...input,
         serviceIds,
         tripIds,
@@ -318,17 +358,12 @@ export function createAnnouncements(
   }
 
   async function consumeOperationalNotice(envelope: EventEnvelope, now = new Date()) {
-    if (
-      envelope.type !== 'trip.operational_notice.requested' ||
-      !transport ||
-      !envelope.scope.tripId
-    )
-      return;
-    const data = operationalNoticeDataSchema.safeParse(envelope.data);
+    if (!transport || !envelope.scope.tripId) return;
+    const data = operationalNotice(envelope);
     const occurredAt = Date.parse(envelope.occurredAt);
     const expiresAt = new Date(occurredAt + 24 * 3_600_000);
     if (
-      !data.success ||
+      !data ||
       !Number.isFinite(occurredAt) ||
       occurredAt > now.getTime() + 120_000 ||
       expiresAt <= now
@@ -342,7 +377,8 @@ export function createAnnouncements(
       (serviceId && trip.serviceId !== serviceId)
     )
       return;
-    const { category, state, delayMinutes } = data.data;
+    const { category, state } = data;
+    const delayMinutes = 'delayMinutes' in data ? data.delayMinutes : undefined;
     if (
       (category === 'cancellation' && (trip.status !== 'cancelled' || state !== 'active')) ||
       (category !== 'cancellation' && trip.status === 'cancelled')
@@ -363,8 +399,8 @@ export function createAnnouncements(
           : [
               'Bus journey delayed',
               delayMinutes === undefined
-                ? 'Transport staff have reported a delay. Check the journey for updates.'
-                : `Transport staff reported an estimated ${delayMinutes}-minute delay. Check the journey for updates.`,
+                ? 'A delay was reported. Check the journey for updates.'
+                : `An estimated ${delayMinutes}-minute delay was reported. Check the journey for updates.`,
             ],
       breakdown:
         state === 'resolved'
@@ -374,7 +410,7 @@ export function createAnnouncements(
             ]
           : [
               'Bus journey interrupted',
-              'Transport staff reported a vehicle disruption. Check the journey for instructions.',
+              'A vehicle disruption was reported. Check the journey for instructions.',
             ],
       route_change: [
         'Journey route updated',
@@ -388,7 +424,7 @@ export function createAnnouncements(
     const [title, body] = copy[category];
     if (!title || !body) return;
     const row: Announcement = {
-      _id: digest(`transport-notice:${institutionId}:${envelope.eventId}`).slice(0, 24),
+      _id: transportNoticeId(institutionId, envelope.eventId),
       institutionId,
       sourceEventId: envelope.eventId,
       title,
@@ -408,7 +444,10 @@ export function createAnnouncements(
     const saved = await storage
       .transaction(async (session) => {
         const records = await collection();
-        const prior = await records.findOne({ _id: row._id, institutionId }, { session });
+        const prior = await records.findOne(
+          { _id: { $in: [row._id, envelope.eventId] }, institutionId },
+          { session },
+        );
         if (prior) return null;
         await records.insertOne(row, { session });
         await persistInbox(

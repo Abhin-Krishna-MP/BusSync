@@ -210,7 +210,17 @@ test(
       'menu focus restoration',
     );
 
-    await click('.journey-card a');
+    await click('.journey-card a[href^="/student/track/"]');
+    await page.until(
+      'location.pathname.startsWith("/student/track/") && document.body.innerText.includes("Campus Gate")',
+      'assigned journey opens the real transport tracker',
+    );
+    await page.send('Page.navigate', { url: new URL('/student', url).href });
+    await page.until(
+      'document.querySelector(\'.journey-card a[href^="/student/leave?"]\')',
+      'journey leave shortcut',
+    );
+    await click('.journey-card a[href^="/student/leave?"]');
     await page.until(
       'location.pathname === "/student/leave" && document.querySelector("input[type=date]")',
       'prefilled leave form',

@@ -6,7 +6,7 @@ const envDir = fileURLToPath(new URL('../..', import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, envDir, '');
-  const apiPort = Number(env.BUSYNC_DEV_API_PORT ?? env.API_PORT ?? 3017);
+  const apiPort = Number(env.BUSYNC_DEV_API_PORT ?? env.API_PORT ?? 3000);
   if (!Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535) {
     throw new Error('Set BUSYNC_DEV_API_PORT to the port where Busync is listening.');
   }

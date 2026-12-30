@@ -3,6 +3,7 @@ import {
   directionSchema,
   institutionPolicySchema,
   journeyPresentationSchema,
+  locationStateSchema,
   tripStatusSchema,
 } from '@busync/contracts';
 import { z } from 'zod';
@@ -24,7 +25,14 @@ export const tripSchema = z.object({
   status: tripStatusSchema,
   plannedStartAt: z.iso.datetime(),
   stopIds: z.array(z.string()),
+  pickupStopId: z.string().optional(),
+  canTrack: z.boolean().optional(),
   presentation: journeyPresentationSchema.optional(),
+});
+
+export const journeyLocationSchema = z.object({
+  state: locationStateSchema,
+  point: z.object({ capturedAt: z.iso.datetime() }).nullable(),
 });
 
 export const myTransportSchema = z.object({

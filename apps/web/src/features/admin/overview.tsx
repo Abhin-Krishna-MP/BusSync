@@ -46,10 +46,15 @@ const auditSchema = z.array(
     requestId: z.string(),
   }),
 );
+const transportHealthSchema = z.object({
+  active: z.number().int().nonnegative(),
+  incidents: z.number().int().nonnegative(),
+});
 
 export function AdminHome() {
   const metrics = useResource('/admin/overview', overviewSchema);
   const audit = useResource('/audit-logs?limit=5', auditSchema);
+  const health = useResource('/ops/health', transportHealthSchema, 45_000);
   return (
     <>
       <PageHeader
@@ -66,7 +71,7 @@ export function AdminHome() {
           hint={metrics.data?.services === null ? 'Transport data unavailable' : undefined}
         />
       </div>
-      <Panel title="Transport operations">
+      <Panel title="Transport operations" actions={<Link to="/admin/transport">View fleet</Link>}>
         {metrics.data?.transport ? (
           <>
             <div className="metrics-grid">
@@ -97,13 +102,13 @@ export function AdminHome() {
               </ul>
             )}
           </>
+        ) : health.data ? (
+          <div className="metrics-grid">
+            <Metric label="Active trips" value={health.data.active} />
+            <Metric label="Open disruptions" value={health.data.incidents} />
+          </div>
         ) : (
-          !metrics.loading && (
-            <Blank title="Transport overview unavailable">
-              Vehicle, route, trip, and disruption summaries appear when operations data is
-              connected.
-            </Blank>
-          )
+          <Feedback loading={health.loading} error={health.error} retry={health.reload} />
         )}
       </Panel>
       {metrics.data && (

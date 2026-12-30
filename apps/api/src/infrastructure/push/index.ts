@@ -19,10 +19,19 @@ export function createFcmSender(options: {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(
     options.projectId,
   )}/messages:send`;
-  const webOrigin = options.webOrigin ? new URL(options.webOrigin) : undefined;
-  if (webOrigin && (webOrigin.protocol !== 'https:' || webOrigin.username || webOrigin.password)) {
-    throw new Error('FCM web links require a trusted HTTPS origin.');
+  const origin = options.webOrigin ? new URL(options.webOrigin) : undefined;
+  if (
+    origin &&
+    (!['http:', 'https:'].includes(origin.protocol) ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== '/' ||
+      origin.search ||
+      origin.hash)
+  ) {
+    throw new Error('FCM web links require a trusted HTTP or HTTPS origin.');
   }
+  const webOrigin = origin?.protocol === 'https:' ? origin : undefined;
   const errorSchema = z.object({
     error: z.object({
       details: z.array(z.object({ errorCode: z.string().optional() })).optional(),
