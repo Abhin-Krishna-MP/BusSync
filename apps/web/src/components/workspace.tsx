@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { z } from 'zod';
 import { identityError, useIdentity, type ApiPath } from '../features/identity/session';
@@ -19,6 +19,13 @@ export function useResource<T extends z.ZodType>(path: ApiPath | null, schema: T
     if (!path) return;
     const controller = new AbortController();
     let fetching = false;
+    let failedPolls = 0;
+    let timer: number | undefined;
+    function schedule() {
+      if (!poll || controller.signal.aborted) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(reconcile, Math.min(poll * 2 ** failedPolls, 300_000));
+    }
     async function load() {
       if (!path || controller.signal.aborted || fetching) return;
       fetching = true;
@@ -26,31 +33,35 @@ export function useResource<T extends z.ZodType>(path: ApiPath | null, schema: T
         const result = await request(path, schema, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setResource({ path, data: result.data, meta: result.meta ?? {} });
+        failedPolls = 0;
         setFailure(undefined);
       } catch (error) {
         if (!controller.signal.aborted) {
-          setFailure({
-            path,
-            message: identityError(error),
-            status: error instanceof ApiClientError ? error.status : undefined,
-          });
+          const status = error instanceof ApiClientError ? error.status : undefined;
+          failedPolls = Math.min(failedPolls + 1, 4);
+          if (status === 401 || status === 403 || status === 404) {
+            setResource((value) => (value?.path === path ? undefined : value));
+          }
+          setFailure({ path, message: identityError(error), status });
         }
       } finally {
         fetching = false;
+        schedule();
       }
     }
     function reconcile() {
-      if (document.visibilityState === 'visible' && navigator.onLine) void load();
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        if (!fetching) void load();
+      } else schedule();
     }
     void load();
     if (poll) {
       window.addEventListener('online', reconcile);
       document.addEventListener('visibilitychange', reconcile);
     }
-    const timer = poll ? window.setInterval(reconcile, poll) : undefined;
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       window.removeEventListener('online', reconcile);
       document.removeEventListener('visibilitychange', reconcile);
     };
@@ -69,10 +80,13 @@ export function useResource<T extends z.ZodType>(path: ApiPath | null, schema: T
 }
 
 export function useAction() {
+  const active = useRef(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   async function run<T>(work: () => Promise<T>, success?: string) {
+    if (active.current) return undefined;
+    active.current = true;
     setBusy(true);
     setError('');
     setNotice('');
@@ -84,6 +98,7 @@ export function useAction() {
       setError(identityError(failure));
       return undefined;
     } finally {
+      active.current = false;
       setBusy(false);
     }
   }

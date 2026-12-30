@@ -1,5 +1,5 @@
 import { changeRequestSchema, userProfileSchema } from '@busync/contracts';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import {
@@ -28,7 +28,7 @@ export function StudentHome() {
   const { session } = useIdentity();
   const transport = useResource('/me/transport', myTransportSchema, 45_000);
   const institution = useResource('/institution', institutionSchema);
-  const notices = useResource('/announcements?limit=10', noticesSchema, 60_000);
+  const notices = useResource('/announcements/pinned', noticesSchema, 60_000);
   const pinned = notices.data
     ?.filter((notice) => notice.pinned || notice.severity !== 'info')
     .sort((a, b) => Number(b.pinned) - Number(a.pinned))[0];
@@ -38,6 +38,36 @@ export function StudentHome() {
   const stop = transport.data?.assignments.find(
     (row) => row.serviceId === upcoming?.serviceId && row.direction === upcoming?.direction,
   );
+  const presentation = upcoming?.presentation;
+  const observation = presentation?.observedAt;
+  const liveTrip = upcoming?.status === 'in_progress';
+  const observedAt = observation ? Date.parse(observation) : 0;
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!liveTrip || !observedAt) return;
+    const age = Date.now() - observedAt;
+    if (age < 0 || age > 45_000) return;
+    const timer = window.setTimeout(() => setClock(Date.now()), 45_001 - age);
+    return () => window.clearTimeout(timer);
+  }, [liveTrip, observedAt]);
+  const age = Math.max(clock, Date.now()) - observedAt;
+  const fresh = liveTrip && presentation?.locationState === 'live' && age >= 0 && age <= 45_000;
+  const eta =
+    fresh &&
+    presentation?.stopEta &&
+    presentation.stopEta.stopId === stop?.stopId &&
+    Date.parse(presentation.stopEta.earliest) <= Date.parse(presentation.stopEta.latest) &&
+    Date.parse(presentation.stopEta.latest) >= Date.now()
+      ? presentation.stopEta
+      : undefined;
+  const location = presentation?.locationState;
+  const locationLabel = {
+    live: fresh ? 'Live update' : 'Last known update',
+    stale: 'Last known update',
+    offline: 'Location offline',
+    awaiting_gps: 'Awaiting GPS',
+    ended: 'Location sharing ended',
+  };
   return (
     <>
       <PageHeader
@@ -69,7 +99,9 @@ export function StudentHome() {
           </div>
           <h2>
             {upcoming
-              ? stop?.serviceName ?? `${label(upcoming.direction)} service`
+              ? presentation?.serviceName ??
+                stop?.serviceName ??
+                `${label(upcoming.direction)} service`
               : transport.loading
               ? 'Checking your schedule'
               : 'No upcoming journey'}
@@ -80,7 +112,9 @@ export function StudentHome() {
                 <span className="route-point" aria-hidden="true" />
                 <div>
                   <p>Pickup stop</p>
-                  <strong>{stop?.stopName ?? 'Pickup stop pending'}</strong>
+                  <strong>
+                    {presentation?.stopName ?? stop?.stopName ?? 'Pickup stop pending'}
+                  </strong>
                 </div>
               </div>
               <dl className="journey-timing">
@@ -97,6 +131,27 @@ export function StudentHome() {
                   <dd>{dateLabel(upcoming.serviceDate)}</dd>
                 </div>
               </dl>
+              {upcoming.status !== 'cancelled' && (
+                <>
+                  {eta && (
+                    <div className="journey-update">
+                      <strong>Estimated pickup</strong> {timeLabel(eta.earliest)}–
+                      {timeLabel(eta.latest)}
+                    </div>
+                  )}
+                  {presentation?.vehicleLabel && (
+                    <div className="journey-update">
+                      <strong>Vehicle</strong> {presentation.vehicleLabel}
+                    </div>
+                  )}
+                  {location && (
+                    <div className="journey-update">
+                      <strong>{locationLabel[location]}</strong>
+                      {observation && ` · ${timeLabel(observation)}`}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           ) : (
             <p>
@@ -269,7 +324,16 @@ export function Profile() {
             {support.data?.supportEmail ? (
               <a href={`mailto:${support.data.supportEmail}`}>{support.data.supportEmail}</a>
             ) : (
-              <p className="muted">Contact your institution’s transport office.</p>
+              !support.data?.supportPhone && (
+                <p className="muted">Contact your institution’s transport office.</p>
+              )
+            )}
+            {support.data?.supportPhone && (
+              <p>
+                <a href={`tel:${support.data.supportPhone.replace(/[^+0-9]/g, '')}`}>
+                  {support.data.supportPhone}
+                </a>
+              </p>
             )}
           </Panel>
           <PushSettings />
@@ -295,10 +359,13 @@ export function Profile() {
               ) : (
                 <Blank title="No active assignment" />
               )}
+              {support.data?.changeRequestsEnabled === false && (
+                <p className="muted">The transport office has paused new change requests.</p>
+              )}
               <button
                 className="button secondary"
                 type="button"
-                disabled={!options.data?.connected}
+                disabled={!options.data?.connected || support.data?.changeRequestsEnabled === false}
                 onClick={() => setShowRequest(!showRequest)}
               >
                 {showRequest ? 'Close request' : 'Request a change'}
@@ -309,7 +376,7 @@ export function Profile() {
       </div>
       {isStudent && (
         <>
-          {showRequest && options.data && (
+          {showRequest && options.data && support.data?.changeRequestsEnabled !== false && (
             <Panel title="Request a service or stop change">
               <form
                 className="form-grid"

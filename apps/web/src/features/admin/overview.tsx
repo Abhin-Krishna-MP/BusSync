@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { operationsPresentationSchema } from '@busync/contracts';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import {
@@ -24,6 +25,14 @@ const overviewSchema = z.object({
   invited: z.number(),
   services: z.number().nullable(),
   date: z.iso.date(),
+  transport: operationsPresentationSchema.nullable(),
+  delivery: z.object({
+    pending: z.number(),
+    accepted: z.number(),
+    failed: z.number(),
+    disabled: z.number(),
+    configured: z.boolean(),
+  }),
 });
 const auditSchema = z.array(
   z.object({
@@ -57,6 +66,58 @@ export function AdminHome() {
           hint={metrics.data?.services === null ? 'Transport data unavailable' : undefined}
         />
       </div>
+      <Panel title="Transport operations">
+        {metrics.data?.transport ? (
+          <>
+            <div className="metrics-grid">
+              <Metric label="Vehicles" value={metrics.data.transport.vehicles ?? '—'} />
+              <Metric label="Published routes" value={metrics.data.transport.routes ?? '—'} />
+              <Metric label="Active trips" value={metrics.data.transport.activeTrips ?? '—'} />
+              <Metric
+                label="Stale or offline trips"
+                value={metrics.data.transport.staleTrips ?? '—'}
+              />
+            </div>
+            <p className="muted">
+              Transport snapshot {dateLabel(metrics.data.transport.measuredAt, true)}
+            </p>
+            {metrics.data.transport.disruptions.length > 0 && (
+              <ul className="record-list">
+                {metrics.data.transport.disruptions.map((item) => (
+                  <li key={item.id}>
+                    <div>
+                      <strong>{item.title}</strong>
+                      <small>
+                        {item.serviceName} · {dateLabel(item.occurredAt, true)}
+                      </small>
+                    </div>
+                    <span>{label(item.state)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        ) : (
+          !metrics.loading && (
+            <Blank title="Transport overview unavailable">
+              Vehicle, route, trip, and disruption summaries appear when operations data is
+              connected.
+            </Blank>
+          )
+        )}
+      </Panel>
+      {metrics.data && (
+        <Panel title="Push delivery">
+          {metrics.data.delivery.configured ? (
+            <p>
+              {metrics.data.delivery.pending} pending · {metrics.data.delivery.accepted} accepted by
+              FCM · {metrics.data.delivery.failed} failed
+            </p>
+          ) : (
+            <p className="muted">Inbox delivery is available. Push delivery is disabled.</p>
+          )}
+        </Panel>
+      )}
       <div className="home-grid">
         <Panel title="Recent activity" actions={<Link to="/admin/audit">View audit trail</Link>}>
           <Feedback error={audit.error} loading={audit.loading} retry={audit.reload} />
@@ -128,7 +189,9 @@ export function StaffHome() {
           </div>
           <h2>{scope?.serviceIds.length ?? 0} scoped services</h2>
           <p>Review expected riders and completed boarding confirmations for your journeys.</p>
-          {scope?.capabilities.includes('attendance.manage') && (
+          {scope?.capabilities.some((item) =>
+            ['attendance.manage', 'leave.manage'].includes(item),
+          ) && (
             <Link className="button journey-button" to="/staff/manifests">
               Open trip manifests <span aria-hidden="true">→</span>
             </Link>
@@ -264,6 +327,12 @@ export function InstitutionSettings() {
                   json('PATCH', {
                     name: fields.get('name'),
                     supportEmail: fields.get('supportEmail'),
+                    supportPhone: fields.get('supportPhone'),
+                    changeRequestsEnabled: fields.has('changeRequests'),
+                    approachingAlertsEnabled: fields.has('approachingAlerts'),
+                    approachingDistanceMeters: Number(fields.get('approachingDistance')),
+                    approachingEtaSeconds: Number(fields.get('approachingEta')),
+                    approachingFreshnessSeconds: Number(fields.get('approachingFreshness')),
                     leaveCutoffMinutes: Number(fields.get('cutoff')),
                   }),
                 );
@@ -281,6 +350,14 @@ export function InstitutionSettings() {
                 defaultValue={institution.data.supportEmail}
               />
             </Field>
+            <Field label="Transport support phone">
+              <input
+                name="supportPhone"
+                type="tel"
+                maxLength={32}
+                defaultValue={institution.data.supportPhone}
+              />
+            </Field>
             <Field label="Leave cutoff (minutes)" hint="Minutes before scheduled departure.">
               <input
                 name="cutoff"
@@ -291,6 +368,52 @@ export function InstitutionSettings() {
                 defaultValue={institution.data.leaveCutoffMinutes}
               />
             </Field>
+            <Field label="Approach distance (metres)">
+              <input
+                name="approachingDistance"
+                type="number"
+                min={100}
+                max={2000}
+                required
+                defaultValue={institution.data.approachingDistanceMeters}
+              />
+            </Field>
+            <Field label="Approach ETA (seconds)">
+              <input
+                name="approachingEta"
+                type="number"
+                min={30}
+                max={600}
+                required
+                defaultValue={institution.data.approachingEtaSeconds}
+              />
+            </Field>
+            <Field label="Maximum update age for alerts (seconds)">
+              <input
+                name="approachingFreshness"
+                type="number"
+                min={15}
+                max={120}
+                required
+                defaultValue={institution.data.approachingFreshnessSeconds}
+              />
+            </Field>
+            <label className="checkbox">
+              <input
+                name="changeRequests"
+                type="checkbox"
+                defaultChecked={institution.data.changeRequestsEnabled}
+              />
+              Accept student assignment change requests
+            </label>
+            <label className="checkbox">
+              <input
+                name="approachingAlerts"
+                type="checkbox"
+                defaultChecked={institution.data.approachingAlertsEnabled}
+              />
+              Enable approaching-stop alerts
+            </label>
             <div className="wide">
               <button className="button primary" disabled={action.busy}>
                 Save settings

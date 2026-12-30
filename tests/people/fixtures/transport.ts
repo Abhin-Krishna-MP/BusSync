@@ -24,6 +24,11 @@ export function createFixtureTransport(now = new Date()) {
       status: 'ready',
       plannedStartAt: new Date(now.getTime() + 2 * 3_600_000).toISOString(),
       stopIds: [libraryId],
+      presentation: {
+        vehicleLabel: 'North shuttle',
+        locationState: 'awaiting_gps',
+        reportedDelayMinutes: 0,
+      },
     },
     {
       id: eastTripId,
@@ -78,6 +83,26 @@ export function createFixtureTransport(now = new Date()) {
             trip.serviceDate === date,
         )
         .map(({ serviceId }) => serviceId);
+    },
+    async driverPostingAllowed(tenant, driverId, service) {
+      return trips.some(
+        (trip) =>
+          trip.institutionId === tenant &&
+          trip.driverId === driverId &&
+          trip.serviceId === service &&
+          trip.status === 'ready',
+      );
+    },
+    async operationsOverview(tenant) {
+      if (tenant !== institutionId) return null;
+      return {
+        measuredAt: now.toISOString(),
+        vehicles: 2,
+        routes: 2,
+        activeTrips: trips.filter(({ status }) => status === 'in_progress').length,
+        staleTrips: 0,
+        disruptions: [],
+      };
     },
     async boardingAllowed(trip) {
       return trips.some(

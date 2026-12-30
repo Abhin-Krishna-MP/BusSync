@@ -1,4 +1,4 @@
-import { manifestCountsSchema } from '@busync/contracts';
+import { manifestCountsSchema, tripStatusSchema } from '@busync/contracts';
 import { useState } from 'react';
 import { z } from 'zod';
 import {
@@ -27,6 +27,9 @@ const reportsSchema = z.object({
       direction: z.string(),
       status: z.string(),
       counts: manifestCountsSchema.nullable(),
+      delayMinutes: z.number().nullish(),
+      locationState: z.string().nullish(),
+      disruptionState: z.string().nullish(),
     }),
   ),
 });
@@ -84,6 +87,16 @@ export function Reports() {
               <option value="evening">Evening</option>
             </select>
           </Field>
+          <Field label="Trip status">
+            <select name="status">
+              <option value="">All statuses</option>
+              {tripStatusSchema.options.map((status) => (
+                <option key={status} value={status}>
+                  {label(status)}
+                </option>
+              ))}
+            </select>
+          </Field>
           <div className="wide">
             <button className="button primary">Run report</button>
           </div>
@@ -133,6 +146,9 @@ export function Reports() {
                     Status
                   </th>
                   <th role="columnheader" scope="col">
+                    Service updates
+                  </th>
+                  <th role="columnheader" scope="col">
                     Expected
                   </th>
                   <th role="columnheader" scope="col">
@@ -160,6 +176,15 @@ export function Reports() {
                     </td>
                     <td role="cell" data-label="Status">
                       <Tag>{label(row.status)}</Tag>
+                    </td>
+                    <td role="cell" data-label="Service updates">
+                      {row.delayMinutes != null && <div>{row.delayMinutes} min reported delay</div>}
+                      {row.locationState && <div>{label(row.locationState)}</div>}
+                      {row.disruptionState && <div>Disruption {row.disruptionState}</div>}
+                      {row.delayMinutes == null &&
+                        !row.locationState &&
+                        !row.disruptionState &&
+                        '—'}
                     </td>
                     <td role="cell" data-label="Expected">
                       {row.counts?.expected ?? '—'}

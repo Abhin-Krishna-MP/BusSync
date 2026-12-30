@@ -1,4 +1,10 @@
-import { assignmentSchema, directionSchema, tripStatusSchema } from '@busync/contracts';
+import {
+  assignmentSchema,
+  directionSchema,
+  institutionPolicySchema,
+  journeyPresentationSchema,
+  tripStatusSchema,
+} from '@busync/contracts';
 import { z } from 'zod';
 
 const stop = z.object({ id: z.string(), name: z.string() });
@@ -18,6 +24,7 @@ export const tripSchema = z.object({
   status: tripStatusSchema,
   plannedStartAt: z.iso.datetime(),
   stopIds: z.array(z.string()),
+  presentation: journeyPresentationSchema.optional(),
 });
 
 export const myTransportSchema = z.object({
@@ -30,9 +37,5 @@ export const myTransportSchema = z.object({
   journeys: z.array(tripSchema),
   connected: z.boolean(),
 });
-export const institutionSchema = z.object({
-  name: z.string(),
-  supportEmail: z.string(),
-  leaveCutoffMinutes: z.number(),
-});
+export { institutionPolicySchema as institutionSchema };
 export type Direction = z.infer<typeof directionSchema>;

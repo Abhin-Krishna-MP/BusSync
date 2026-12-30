@@ -5,7 +5,9 @@ import { validate } from '../../middleware/validate.js';
 import { sendData } from '../../utils/http.js';
 import type { Assignments } from '../assignments/index.js';
 import type { Audit } from '../audit/index.js';
-import type { Users } from '../users/index.js';
+import { toPrincipal, type Users } from '../users/index.js';
+import type { TransportQueries } from '../assignments/transport.js';
+import type { AccessEvents } from '../auth/access-events.js';
 import {
   actor,
   assertManage,
@@ -14,6 +16,7 @@ import {
   duplicate,
   forbidden,
   institutionOf,
+  localDate,
   missing,
   newId,
   pageQuery,
@@ -60,6 +63,8 @@ export function createCommunities(
   audit: Audit,
   emit: Emit,
   throttle: (namespace: string, id: string, ceiling: number, window: number) => Promise<void>,
+  transport?: TransportQueries,
+  accessEvents?: AccessEvents,
 ) {
   const communities = storage.collection<Community>('communities', [
     { key: { institutionId: 1, serviceId: 1 }, unique: true },
@@ -69,8 +74,14 @@ export function createCommunities(
   ]);
   const messages = storage.collection<Message>('messages', [
     { key: { institutionId: 1, communityId: 1, _id: -1 } },
+    { key: { institutionId: 1, communityId: 1, reported: 1, _id: -1 } },
     { key: { institutionId: 1, communityId: 1, authorId: 1, clientMessageId: 1 }, unique: true },
   ]);
+
+  const reports = storage.collection<TenantRow & { messageId: string; userId: string }>(
+    'communityMessageReports',
+    [{ key: { institutionId: 1, messageId: 1, userId: 1 }, unique: true }],
+  );
 
   async function ensureCommunity(
     input: { institutionId: string; serviceId: string; name: string },
@@ -98,21 +109,18 @@ export function createCommunities(
   }
 
   async function allowed(principal: Principal, community: Community) {
-    if (community.archived) return false;
-    const current = await people.find(community.institutionId, principal.userId);
-    if (
-      current?.status !== 'active' ||
-      institutionOf(principal) !== community.institutionId ||
-      !(await assignments.access(principal, community.serviceId))
-    )
-      return false;
-    if (principal.roles.includes('admin')) return true;
+    if (community.archived || institutionOf(principal) !== community.institutionId) return false;
+    const user = await people.find(community.institutionId, principal.userId);
+    if (user?.status !== 'active') return false;
+    const current = toPrincipal(user);
+    if (!(await assignments.access(current, community.serviceId))) return false;
+    if (current.roles.includes('admin')) return true;
     const member = await (
       await memberships()
     ).findOne({
       institutionId: community.institutionId,
       communityId: community._id,
-      userId: principal.userId,
+      userId: current.userId,
     });
     return !member?.revoked;
   }
@@ -131,6 +139,17 @@ export function createCommunities(
       await communities()
     ).findOne({ _id: id, institutionId: institutionOf(principal) });
     return !!community && allowed(principal, community);
+  }
+
+  async function canWrite(principal: Principal, community: Community) {
+    if (canManage(principal, 'communities.manage', community.serviceId)) return true;
+    if (community.mode !== 'discussion') return false;
+    if (!principal.roles.includes('driver')) return true;
+    return !!(await transport?.driverPostingAllowed?.(
+      community.institutionId,
+      principal.userId,
+      community.serviceId,
+    ));
   }
 
   async function publishEvent(
@@ -208,7 +227,7 @@ export function createCommunities(
         name: community.name,
         mode: community.mode,
         canManage: canManageGroup,
-        canWrite: community.mode === 'discussion' || canManageGroup,
+        canWrite: await canWrite(principal, community),
         muted: member?.muted,
         lastReadAt: member?.lastReadAt,
         unread: !!unread,
@@ -221,6 +240,8 @@ export function createCommunities(
     const principal = actor(response);
     const community = await byId(principal, requestId(request.params.id));
     const { cursor, limit } = pageQuery(request);
+    const reported = request.query.reported === 'true';
+    if (reported) assertManage(principal, 'communities.manage', community.serviceId);
     const before = request.query.before === undefined ? cursor : requestId(request.query.before);
     const rows = await (
       await messages()
@@ -228,6 +249,7 @@ export function createCommunities(
       .find({
         institutionId: community.institutionId,
         communityId: community._id,
+        ...(reported && { reported: true, state: 'visible' as const }),
         ...(before && { _id: { $lt: before } }),
       })
       .sort({ _id: -1 })
@@ -242,7 +264,7 @@ export function createCommunities(
     const principal = actor(response);
     const community = await byId(principal, requestId(request.params.id));
     const manage = canManage(principal, 'communities.manage', community.serviceId);
-    if (community.mode !== 'discussion' && !manage) throw forbidden();
+    if (!(await canWrite(principal, community))) throw forbidden();
     const { text, clientMessageId } = validate(
       z.strictObject({ text: textSchema, clientMessageId: z.uuid() }),
       request.body,
@@ -341,6 +363,78 @@ export function createCommunities(
     sendData(response, { mode });
   });
 
+  router.get('/communities/:id/members', async (request, response) => {
+    const principal = actor(response);
+    const group = await byId(principal, requestId(request.params.id));
+    assertManage(principal, 'communities.manage', group.serviceId);
+    const { cursor, limit } = pageQuery(request);
+    const search = validate(z.string().trim().max(100).optional(), request.query.search);
+    const pattern = search?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const ids = (await assignments.roster(group.institutionId, group.serviceId, localDate())).map(
+      ({ studentId }) => studentId,
+    );
+    const candidates = await (
+      await people.users()
+    )
+      .find(
+        {
+          institutionId: group.institutionId,
+          status: 'active',
+          roles: { $ne: 'admin' },
+          ...(cursor && { _id: { $lt: cursor } }),
+          ...(pattern && { name: { $regex: pattern, $options: 'i' } }),
+          $or: [
+            { _id: { $in: ids } },
+            { roles: 'staff', serviceIds: group.serviceId },
+            ...(transport?.driverServices ? [{ roles: 'driver' as const }] : []),
+          ],
+        },
+        { projection: { _id: 1, name: 1, roles: 1, serviceIds: 1, capabilities: 1 } },
+      )
+      .sort({ _id: -1 })
+      .batchSize(limit + 1);
+    const eligible = [];
+    const students = new Set(ids);
+    try {
+      for await (const user of candidates) {
+        if (
+          user._id === principal.userId ||
+          (!principal.roles.includes('admin') &&
+            user.roles.includes('staff') &&
+            user.capabilities.includes('communities.manage'))
+        )
+          continue;
+        if (
+          !students.has(user._id) &&
+          !(
+            (user.roles.includes('staff') && user.serviceIds.includes(group.serviceId)) ||
+            (
+              (await transport?.driverServices?.(group.institutionId, user._id, localDate())) ?? []
+            ).includes(group.serviceId)
+          )
+        )
+          continue;
+        eligible.push(user);
+        if (eligible.length > limit) break;
+      }
+    } finally {
+      await candidates.close();
+    }
+    const revoked = await (
+      await memberships()
+    ).distinct('userId', {
+      institutionId: group.institutionId,
+      communityId: group._id,
+      revoked: true,
+      userId: { $in: eligible.map(({ _id }) => _id) },
+    });
+    sendPage(response, eligible, limit, ({ _id, name }) => ({
+      id: _id,
+      name,
+      revoked: revoked.includes(_id),
+    }));
+  });
+
   router.patch('/communities/:id/members/:userId', async (request, response) => {
     const principal = actor(response);
     const group = await byId(principal, requestId(request.params.id));
@@ -351,7 +445,12 @@ export function createCommunities(
       request.body,
     );
     const user = await people.find(group.institutionId, userId);
-    if (!user || user.status !== 'active') throw missing();
+    if (
+      !user ||
+      user.status !== 'active' ||
+      !(await assignments.access(toPrincipal(user), group.serviceId))
+    )
+      throw missing();
     if (
       user.roles.includes('admin') ||
       userId === principal.userId ||
@@ -360,7 +459,7 @@ export function createCommunities(
         user.capabilities.includes('communities.manage'))
     )
       throw forbidden();
-    await storage.transaction(async (session) => {
+    const accessEvent = await storage.transaction(async (session) => {
       const key = { institutionId: group.institutionId, communityId: group._id, userId };
       await (
         await memberships()
@@ -378,9 +477,19 @@ export function createCommunities(
         session,
         reason,
       );
+      return accessEvents?.stage(
+        {
+          institutionId: group.institutionId,
+          userId,
+          serviceId: group.serviceId,
+          communityId: group._id,
+          reason: 'community',
+        },
+        session,
+      );
     });
+    await accessEvents?.committed(accessEvent);
     await publishEvent(group, 'community.membership.changed', {
-      userId,
       state: revoked ? 'revoked' : 'restored',
     });
     sendData(response, { revoked });
@@ -389,19 +498,35 @@ export function createCommunities(
   router.post('/messages/:id/:action', async (request, response) => {
     const principal = actor(response);
     const id = requestId(request.params.id);
-    const action = validate(z.enum(['report', 'moderate']), request.params.action);
+    const action = validate(z.enum(['report', 'moderate', 'dismiss']), request.params.action);
     const { reason } = validate(z.strictObject({ reason: note }), request.body);
     if (action === 'report') await throttle('community-report', principal.userId, 10, 300_000);
     const collection = await messages();
     const message = await collection.findOne({ _id: id, institutionId: institutionOf(principal) });
     if (!message) throw missing();
     const group = await byId(principal, message.communityId);
-    if (action === 'moderate') assertManage(principal, 'communities.manage', group.serviceId);
+    if (action !== 'report') assertManage(principal, 'communities.manage', group.serviceId);
+    if (action === 'report' && message.authorId === principal.userId) throw forbidden();
     const updated = await storage.transaction(async (session) => {
+      if (action === 'report') {
+        const scopedReports = await reports();
+        const key = { institutionId: group.institutionId, messageId: id, userId: principal.userId };
+        const flag = await scopedReports.updateOne(
+          key,
+          { $setOnInsert: { _id: newId(), ...key } },
+          { upsert: true, session },
+        );
+        if (!flag.upsertedCount) return message;
+      }
       const result = await collection.findOneAndUpdate(
-        { _id: id, institutionId: group.institutionId },
+        { _id: id, institutionId: group.institutionId, state: 'visible' },
         {
-          $set: action === 'report' ? { reported: true } : { state: 'removed', reported: false },
+          $set:
+            action === 'report'
+              ? { reported: true }
+              : action === 'dismiss'
+              ? { reported: false }
+              : { state: 'removed', reported: false },
         },
         { returnDocument: 'after', session },
       );
@@ -444,6 +569,9 @@ export function createCommunities(
     ensureCommunity,
     archiveCommunity,
     canSubscribe,
-    initialize: [communities, memberships, messages],
+    async serviceFor(principal: Principal, id: string) {
+      return (await byId(principal, id)).serviceId;
+    },
+    initialize: [communities, memberships, messages, reports],
   };
 }

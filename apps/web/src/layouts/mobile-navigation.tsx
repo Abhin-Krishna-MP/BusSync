@@ -5,7 +5,7 @@ import type { UserRole } from '@busync/contracts';
 import { Brand } from './shell';
 
 export type WebRole = Exclude<UserRole, 'driver'>;
-export type NavItem = [path: string, name: string, icon: string, capability?: string];
+export type NavItem = [path: string, name: string, icon: string, capability?: string | string[]];
 
 const quickDestinations: Record<WebRole, readonly string[]> = {
   student: ['', 'leave', 'notifications'],

@@ -1,5 +1,6 @@
 import { communitySchema, messageSchema } from '@busync/contracts';
 import { useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { z } from 'zod';
 import {
   Blank,
@@ -15,11 +16,13 @@ import {
   useAction,
   useResource,
 } from '../../components/workspace';
+import { noticesSchema } from '../notifications/data';
 import { json, useIdentity } from '../identity/session';
 
 const groupsSchema = z.array(communitySchema);
 const messagesSchema = z.array(messageSchema);
 const saved = z.object({ saved: z.boolean() });
+const membersSchema = z.array(z.object({ id: z.string(), name: z.string(), revoked: z.boolean() }));
 
 export function Communities() {
   const groups = useResource('/communities', groupsSchema, 45_000);
@@ -80,19 +83,50 @@ function Conversation({
   reloadGroups: () => void;
 }) {
   const { request } = useIdentity();
+  const role = useLocation().pathname.split('/')[1];
+  const [reportsOnly, setReportsOnly] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const highlighted = useResource(`/communities/${group.id}/announcements`, noticesSchema, 60_000);
+  const members = useResource(
+    group.canManage && controlsOpen
+      ? `/communities/${group.id}/members?${new URLSearchParams({
+          search: memberSearch,
+          limit: '75',
+        })}`
+      : null,
+    membersSchema,
+  );
   const [cursor, setCursor] = useState('');
   const [text, setText] = useState('');
   const [clientId, setClientId] = useState(() => crypto.randomUUID());
-  const [report, setReport] = useState<{ id: string; action: 'report' | 'moderate' }>();
+  const [report, setReport] = useState<{ id: string; action: 'report' | 'moderate' | 'dismiss' }>();
   const [muted, setMuted] = useState(group.muted ?? false);
   const history = useResource(
-    listPath(`/communities/${group.id}/messages`, cursor),
+    listPath(
+      `/communities/${group.id}/messages`,
+      cursor,
+      new URLSearchParams(reportsOnly ? { reported: 'true' } : {}),
+    ),
     messagesSchema,
     45_000,
   );
   const action = useAction();
   return (
     <Panel title={group.name} actions={<Tag>{label(group.mode)}</Tag>} className="conversation">
+      {highlighted.data?.map((notice) => (
+        <Link
+          key={notice.id}
+          to={`/${role}/announcements?notice=${notice.id}`}
+          className={`notice-strip ${notice.severity}`}
+        >
+          <Tag tone={notice.severity === 'critical' ? 'red' : 'green'}>
+            {notice.pinned ? 'Pinned' : label(notice.severity)}
+          </Tag>
+          <strong>{notice.title}</strong>
+          <span aria-hidden="true">→</span>
+        </Link>
+      ))}
       <div className="action-row chat-tools">
         <button
           type="button"
@@ -128,6 +162,20 @@ function Conversation({
         >
           {muted ? 'Unmute group' : 'Mute group'}
         </button>
+        {group.canManage && (
+          <button
+            className="text-button"
+            type="button"
+            aria-pressed={reportsOnly}
+            onClick={() => {
+              setReportsOnly(!reportsOnly);
+              setCursor('');
+              setReport(undefined);
+            }}
+          >
+            {reportsOnly ? 'Back to all messages' : 'Review reported messages'}
+          </button>
+        )}
       </div>
       <Feedback error={history.error} loading={history.loading} retry={history.reload} />
       <Feedback error={action.error} notice={action.notice} />
@@ -152,6 +200,15 @@ function Conversation({
                       Report
                     </button>
                   )}
+                  {group.canManage && message.reported && (
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => setReport({ id: message.id, action: 'dismiss' })}
+                    >
+                      Dismiss report
+                    </button>
+                  )}
                   {group.canManage && (
                     <button
                       className="text-button"
@@ -167,7 +224,9 @@ function Conversation({
           ))}
         </ol>
       ) : (
-        !history.loading && <Blank title="No messages yet" />
+        !history.loading && (
+          <Blank title={reportsOnly ? 'No reported messages' : 'No messages yet'} />
+        )
       )}
       <Pager cursor={cursor} next={history.meta?.nextCursor} move={setCursor} />
       {report && (
@@ -186,11 +245,23 @@ function Conversation({
                 setReport(undefined);
                 history.reload();
               },
-              report.action === 'report' ? 'Message reported.' : 'Message removed.',
+              report.action === 'report'
+                ? 'Message reported.'
+                : report.action === 'dismiss'
+                ? 'Report dismissed.'
+                : 'Message removed.',
             );
           }}
         >
-          <Field label={report.action === 'report' ? 'Report reason' : 'Removal reason'}>
+          <Field
+            label={
+              report.action === 'report'
+                ? 'Report reason'
+                : report.action === 'dismiss'
+                ? 'Dismissal reason'
+                : 'Removal reason'
+            }
+          >
             <input name="reason" minLength={3} maxLength={240} required />
           </Field>
           <div className="action-row">
@@ -203,7 +274,7 @@ function Conversation({
           </div>
         </form>
       )}
-      {group.canWrite ? (
+      {group.canWrite && !reportsOnly ? (
         <form
           className="composer"
           onSubmit={(event) => {
@@ -239,12 +310,17 @@ function Conversation({
           </button>
         </form>
       ) : (
-        <p className="muted pane-inset">
-          Only moderators can post while announcement-only mode is active.
-        </p>
+        !reportsOnly && (
+          <p className="muted pane-inset">
+            Posting is limited to authorized members in this group.
+          </p>
+        )
       )}
       {group.canManage && (
-        <details className="manage-group">
+        <details
+          className="manage-group"
+          onToggle={(event) => setControlsOpen(event.currentTarget.open)}
+        >
           <summary>Community controls</summary>
           <form
             className="form-grid"
@@ -280,6 +356,21 @@ function Conversation({
             className="form-grid"
             onSubmit={(event) => {
               event.preventDefault();
+              setMemberSearch(String(new FormData(event.currentTarget).get('memberSearch') ?? ''));
+            }}
+          >
+            <Field label="Find member by name">
+              <input type="search" name="memberSearch" maxLength={100} />
+            </Field>
+            <div className="wide">
+              <button className="button secondary">Search members</button>
+            </div>
+          </form>
+          <Feedback loading={members.loading} error={members.error} retry={members.reload} />
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
               const fields = new FormData(event.currentTarget);
               const user = String(fields.get('user'));
               void action.run(async () => {
@@ -291,11 +382,20 @@ function Conversation({
                     revoked: fields.get('access') === 'revoke',
                   }),
                 );
+                members.reload();
               }, 'Member access updated.');
             }}
           >
-            <Field label="Member account ID">
-              <input name="user" pattern="[a-f0-9]{24}" required />
+            <Field label="Member">
+              <select key={memberSearch} name="user" required defaultValue="">
+                <option value="">Select a member</option>
+                {members.data?.map(({ id, name, revoked }) => (
+                  <option value={id} key={id}>
+                    {name}
+                    {revoked ? ' (revoked)' : ''}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Membership">
               <select name="access">

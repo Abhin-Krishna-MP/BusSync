@@ -14,6 +14,7 @@ import { loadConfig } from '../../apps/api/src/config/env.js';
 import { createMongo } from '../../apps/api/src/infrastructure/mongo/index.js';
 import { handleError, notFound } from '../../apps/api/src/middleware/errors.js';
 import { requestContext } from '../../apps/api/src/middleware/request-context.js';
+import { peakOccupancy } from '../../apps/api/src/modules/assignments/index.js';
 import { createDeveloperB } from '../../apps/api/src/modules/auth/developer-b.js';
 import { totp } from '../../apps/api/src/modules/auth/secrets.js';
 import { beforeCutoff, expandDates } from '../../apps/api/src/modules/leave/index.js';
@@ -39,6 +40,17 @@ test('CSV preview handles quoted records and duplicates, and export cells are sa
   assert.throws(() => inspectCsv('name,email,studentNumber,department,year\n"unclosed'));
   assert.equal(csvCell('=SUM(A1:A2)'), '"\'=SUM(A1:A2)"');
   assert.equal(csvCell('North, "A"'), '"North, ""A"""');
+});
+
+test('assignment capacity uses inclusive dates and peak simultaneous occupancy', () => {
+  const riders = [
+    { activeFrom: '2026-01-01', activeTo: '2026-01-05' },
+    { activeFrom: '2026-01-06', activeTo: '2026-01-10' },
+    { activeFrom: '2026-01-10' },
+  ];
+  assert.equal(peakOccupancy(riders, '2026-01-01', '2026-01-09'), 1);
+  assert.equal(peakOccupancy(riders, '2026-01-01', '2026-01-10'), 2);
+  assert.equal(peakOccupancy(riders, '2026-01-11'), 1);
 });
 
 test('leave uses exact journey cutoffs and boarding remains independent', () => {
@@ -98,12 +110,25 @@ test(
     const { transport, trips } = createFixtureTransport(now);
     const currentDate = trips[0]?.serviceDate;
     assert.ok(currentDate);
+    const database = (await mongo.connect()).db;
+    assert.ok(database);
+    const controlEvents = database.collection('testAccessEvents');
+    await controlEvents.createIndex({ eventId: 1 }, { unique: true });
     const domain = createDeveloperB({
       connect: mongo.connect,
       mfaKey: randomBytes(32),
       secureCookies: false,
       transport,
       now: () => now,
+      events: {
+        async publish() {},
+        subscribe() {
+          return () => undefined;
+        },
+        async stage(event, session) {
+          await controlEvents.insertOne(event, { session });
+        },
+      },
       push: {
         async send() {
           return 'accepted';
@@ -248,6 +273,12 @@ test(
         'reports.view',
       ],
     );
+    const leaveStaff = await invite(
+      'leave-staff@busync.example',
+      ['staff'],
+      [northId],
+      ['leave.manage'],
+    );
     const driver = await invite('driver@busync.example', ['driver']);
     const outsider = await login('outside@busync.example');
     assert.ok(trips[0]);
@@ -305,6 +336,16 @@ test(
       1,
     );
     assert.equal(await domain.canAccessService(student.principal, northId), true);
+    assert.equal(await domain.canSubscribeTrip(student.principal, northTripId, 'tracking'), true);
+    assert.equal(await domain.canSubscribeTrip(student.principal, northTripId, 'manifest'), false);
+    assert.equal(await domain.canSubscribeTrip(driver.principal, northTripId, 'manifest'), true);
+    assert.equal(await domain.canSubscribeTrip(outsider.principal, northTripId, 'tracking'), false);
+    assert.ok(
+      await controlEvents.findOne({
+        'data.userId': student.principal.userId,
+        'data.reason': 'assignment',
+      }),
+    );
     assert.equal(await domain.canSubscribeCommunity(student.principal, otherGroup._id), false);
     await http(`/communities/${group._id}/messages`, {
       status: 403,
@@ -330,6 +371,37 @@ test(
       user: student,
     });
     assert.equal(message.id, retry.id);
+    await http(`/messages/${message.id}/report`, {
+      user: staff,
+      method: 'POST',
+      body: { reason: 'Review a synthetic report' },
+    });
+    await http(`/communities/${group._id}/messages?reported=true`, { user: student, status: 403 });
+    assert.deepEqual(
+      await data(`/communities/${group._id}/messages?reported=true`, z.array(idSchema), {
+        user: staff,
+      }),
+      [message],
+    );
+    await http(`/messages/${message.id}/dismiss`, {
+      user: staff,
+      method: 'POST',
+      body: { reason: 'Reviewed and cleared' },
+    });
+    assert.deepEqual(
+      await data(`/communities/${group._id}/messages?reported=true`, z.array(idSchema), {
+        user: staff,
+      }),
+      [],
+    );
+    const roster = await data(
+      `/communities/${group._id}/members?search=student`,
+      z.array(idSchema),
+      { user: staff },
+    );
+    assert.deepEqual(roster, [{ id: student.principal.userId }]);
+    await http(`/communities/${group._id}/members`, { user: student, status: 403 });
+
     await http(`/communities/${otherGroup._id}/messages`, { status: 403, user: student });
     await http(`/communities/${group._id}/members/${student.principal.userId}`, {
       user: staff,
@@ -381,6 +453,30 @@ test(
     assert.equal(manifest.rows[0]?.leaveState, 'not_travelling');
     assert.equal(manifest.rows[0]?.boardingState, 'unconfirmed');
     const uriBoarding = `/trips/${northTripId}/manifest/${student.principal.userId}`;
+    const checkStopped = transport.boardingAllowed;
+    transport.boardingAllowed = async (trip, session) => {
+      const permitted = await checkStopped(trip, session);
+      if (!session && trips[0]) trips[0].driverId = staff.principal.userId;
+      return permitted;
+    };
+    await http(uriBoarding, {
+      user: driver,
+      status: 403,
+      method: 'PATCH',
+      body: { boardingState: 'boarded', version: manifest.rows[0]?.version },
+    });
+    trips[0].driverId = driver.principal.userId;
+    transport.boardingAllowed = checkStopped;
+    await http(`/trips-for-manifest?serviceId=${northId}&date=${currentDate}&direction=morning`, {
+      user: leaveStaff,
+    });
+    await http(`/trips/${northTripId}/manifest`, { user: leaveStaff });
+    await http(uriBoarding, {
+      user: leaveStaff,
+      status: 403,
+      method: 'PATCH',
+      body: { boardingState: 'boarded', version: manifest.rows[0]?.version },
+    });
     const boarding = await data(
       uriBoarding,
       z.object({ boardingState: z.string(), leaveState: z.string() }),
@@ -444,6 +540,14 @@ test(
       body: noticeInput,
     });
     await http(`/announcements/${notice.id}`, { user: student });
+    await http(`/announcements/${notice.id}/pin`, { user: staff, method: 'POST', body: {} });
+    assert.deepEqual(await data('/announcements/pinned', z.array(idSchema), { user: student }), [
+      notice,
+    ]);
+    assert.deepEqual(
+      await data(`/communities/${group._id}/announcements`, z.array(idSchema), { user: student }),
+      [notice],
+    );
     await http(`/announcements/${notice.id}`, { user: outsider, status: 404 });
     await domain.dispatchPending();
     const inbox = await data(
@@ -482,6 +586,66 @@ test(
     await domain.consumeTransportEvent(approach, now);
     await domain.consumeTransportEvent({ ...approach, eventId: 'test:eta:2' }, now);
     assert.equal((await data('/me/notifications', z.array(idSchema), { user: student })).length, 1);
+
+    await http('/institution', {
+      user: admin,
+      method: 'PATCH',
+      body: { changeRequestsEnabled: false },
+    });
+    await http('/me/change-requests', {
+      user: student,
+      status: 409,
+      method: 'POST',
+      body: {
+        serviceId: eastId,
+        stopId: marketId,
+        direction: 'evening',
+        effectiveDate: currentDate,
+      },
+    });
+    const policy = await data(
+      '/institution',
+      z.object({
+        changeRequestsEnabled: z.boolean(),
+        approachingDistanceMeters: z.number(),
+      }),
+      { user: student },
+    );
+    assert.deepEqual(policy, { changeRequestsEnabled: false, approachingDistanceMeters: 800 });
+    await http('/institution', {
+      user: staff,
+      method: 'PATCH',
+      status: 403,
+      body: { changeRequestsEnabled: true },
+    });
+
+    trips[0].status = 'cancelled';
+    const cancellation = {
+      type: 'trip.operational_notice.requested',
+      version: 2,
+      eventId: 'test:cancel:1',
+      occurredAt: now.toISOString(),
+      scope: { institutionId, serviceId: northId, tripId: northTripId },
+      data: { category: 'cancellation', state: 'active' },
+    };
+    await domain.consumeTransportEvent(
+      { ...cancellation, scope: { ...cancellation.scope, serviceId: eastId } },
+      now,
+    );
+    assert.deepEqual(await data('/announcements/pinned', z.array(idSchema), { user: student }), []);
+    await domain.consumeTransportEvent(cancellation, now);
+    await domain.consumeTransportEvent(cancellation, now);
+    const cancellations = await data(
+      '/announcements/pinned',
+      z.array(z.object({ title: z.string() })),
+      { user: student },
+    );
+    assert.deepEqual(cancellations, [{ title: 'Journey cancelled' }]);
+    assert.equal((await data('/me/notifications', z.array(idSchema), { user: student })).length, 1);
+    assert.deepEqual(
+      await data('/announcements/pinned', z.array(idSchema), { user: outsider }),
+      [],
+    );
 
     const csv =
       'name,email,studentNumber,department,year\nNew Rider,new@busync.example,S009,Design,2';
@@ -549,5 +713,17 @@ test(
       body: { refreshToken: restored.refreshToken },
     });
     assert.equal(await domain.canSubscribeCommunity(restored.principal, group._id), false);
+    await http(`/users/${staff.principal.userId}`, {
+      user: admin,
+      method: 'PATCH',
+      body: { serviceIds: [eastId], reason: 'Staff scope moved to another service' },
+    });
+    assert.equal(await domain.canSubscribeCommunity(staff.principal, group._id), false);
+    await http(`/communities/${group._id}/messages`, { user: staff, status: 401 });
+    const staged = await controlEvents
+      .find({ 'data.userId': staff.principal.userId, 'data.reason': 'account' })
+      .toArray();
+    assert.equal(staged.length, 1);
+    assert.equal(staged[0]?.type, 'access.changed');
   },
 );

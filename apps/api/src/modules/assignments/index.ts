@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   directionSchema,
   entityIdSchema,
+  journeyPresentationSchema,
   serviceDateSchema,
   type Principal,
   type TravelDirection,
@@ -10,6 +11,7 @@ import {
 import { validate } from '../../middleware/validate.js';
 import { sendData } from '../../utils/http.js';
 import type { Audit } from '../audit/index.js';
+import type { AccessEvents } from '../auth/access-events.js';
 import type { Users } from '../users/index.js';
 import {
   actor,
@@ -90,11 +92,41 @@ export function previousDate(date: string) {
   return new Date(Date.parse(date) - 86_400_000).toISOString().slice(0, 10);
 }
 
+/** Maximum simultaneous occupancy during the proposed assignment period. */
+export function peakOccupancy(
+  assignments: Pick<Assignment, 'activeFrom' | 'activeTo'>[],
+  from: string,
+  to?: string,
+) {
+  const changes = new Map<number, number>();
+  const start = Date.parse(from);
+  const end = to ? Date.parse(to) : Infinity;
+  const day = 86_400_000;
+  function add(at: number, delta: number) {
+    if (Number.isFinite(at)) changes.set(at, (changes.get(at) ?? 0) + delta);
+  }
+  for (const assignment of assignments) {
+    const first = Math.max(start, Date.parse(assignment.activeFrom));
+    const last = Math.min(end, assignment.activeTo ? Date.parse(assignment.activeTo) : Infinity);
+    if (first > last) continue;
+    add(first, 1);
+    add(last + day, -1);
+  }
+  let occupied = 0;
+  let peak = 0;
+  for (const [, delta] of [...changes].sort(([a], [b]) => a - b)) {
+    occupied += delta;
+    peak = Math.max(peak, occupied);
+  }
+  return peak;
+}
+
 export function createAssignments(
   storage: Storage,
   people: Users,
   audit: Audit,
   transport?: TransportQueries,
+  accessEvents?: AccessEvents,
 ) {
   const assignments = storage.collection<Assignment>('assignments', [
     { key: { institutionId: 1, studentId: 1, direction: 1, activeFrom: 1, activeTo: 1 } },
@@ -259,20 +291,22 @@ export function createAssignments(
     );
     if (overlap)
       throw conflict('This student already has an overlapping assignment for that direction.');
-    const occupied = await records.countDocuments(
-      {
-        institutionId,
-        serviceId,
-        direction,
-        ...interval,
-        ...(previous && { _id: { $ne: previous._id } }),
-      },
-      { session },
-    );
+    const occupants = await records
+      .find(
+        {
+          institutionId,
+          serviceId,
+          direction,
+          ...interval,
+          ...(previous && { _id: { $ne: previous._id } }),
+        },
+        { session, projection: { activeFrom: 1, activeTo: 1 } },
+      )
+      .toArray();
     await transportQueries.validateAssignment({
       institutionId,
       ...fields,
-      occupied,
+      occupied: peakOccupancy(occupants, activeFrom, activeTo),
       acknowledgeCapacity,
       session,
     });
@@ -301,7 +335,16 @@ export function createAssignments(
       session,
       reason,
     );
-    return saved;
+    const accessEvent = await accessEvents?.stage(
+      {
+        institutionId,
+        userId: studentId,
+        serviceId,
+        reason: 'assignment',
+      },
+      session,
+    );
+    return { row: saved, accessEvent };
   }
 
   const router = Router();
@@ -349,7 +392,43 @@ export function createAssignments(
           stopName: service?.stops[row.direction]?.find(({ id }) => id === row.stopId)?.name,
         };
       }),
-      journeys,
+      journeys: journeys.map(
+        ({
+          id,
+          institutionId,
+          serviceId,
+          serviceDate,
+          direction,
+          status,
+          plannedStartAt,
+          stopIds,
+          presentation,
+        }) => {
+          const service = services.find((item) => item.id === serviceId);
+          const stop = service?.stops[direction]?.find((item) =>
+            rows.some(
+              (row) =>
+                row.serviceId === serviceId &&
+                row.direction === direction &&
+                row.stopId === item.id,
+            ),
+          );
+          const details = journeyPresentationSchema.safeParse(presentation);
+          return {
+            id,
+            institutionId,
+            serviceId,
+            serviceDate,
+            direction,
+            status,
+            plannedStartAt,
+            stopIds,
+            presentation: details.success
+              ? { serviceName: service?.name, stopName: stop?.name, ...details.data }
+              : { serviceName: service?.name, stopName: stop?.name },
+          };
+        },
+      ),
       connected: transport !== undefined,
     });
   });
@@ -440,10 +519,11 @@ export function createAssignments(
   router.post('/assignments', async (request, response) => {
     const input = validate(assignmentInput, request.body);
     const principal = actor(response);
-    const row = await storage.transaction((session) =>
+    const result = await storage.transaction((session) =>
       save(principal, input, response.locals.requestId, session),
     );
-    sendData(response.status(201), publicRow(row));
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response.status(201), publicRow(result.row));
   });
 
   router.post('/assignments/:id/reassign', async (request, response) => {
@@ -455,7 +535,7 @@ export function createAssignments(
       await assignments()
     ).findOne({ _id: id, institutionId: institutionOf(principal), ...scopeFilter(principal) });
     if (!previous) throw missing();
-    const row = await storage.transaction((session) =>
+    const result = await storage.transaction((session) =>
       save(
         principal,
         { ...changes, studentId: previous.studentId },
@@ -464,7 +544,8 @@ export function createAssignments(
         id,
       ),
     );
-    sendData(response.status(201), publicRow(row));
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response.status(201), publicRow(result.row));
   });
 
   router.post('/assignments/:id/archive', async (request, response) => {
@@ -477,7 +558,7 @@ export function createAssignments(
     );
     const institutionId = institutionOf(principal);
     const today = localDate();
-    const row = await storage.transaction(async (session) => {
+    const result = await storage.transaction(async (session) => {
       const records = await assignments();
       const existing = await records.findOne(
         { _id: id, institutionId, ...scopeFilter(principal) },
@@ -489,7 +570,7 @@ export function createAssignments(
         existing.archived ||
         (existing.activeTo && existing.activeTo < today)
       )
-        return existing;
+        return { row: existing, accessEvent: undefined };
       await lock(institutionId, `student:${existing.studentId}:${existing.direction}`, session);
       await lock(institutionId, `service:${existing.serviceId}:${existing.direction}`, session);
       const archivedAt = new Date().toISOString();
@@ -508,9 +589,19 @@ export function createAssignments(
         session,
         reason,
       );
-      return { ...existing, ...changes };
+      const accessEvent = await accessEvents?.stage(
+        {
+          institutionId,
+          userId: existing.studentId,
+          serviceId: existing.serviceId,
+          reason: 'assignment',
+        },
+        session,
+      );
+      return { row: { ...existing, ...changes }, accessEvent };
     });
-    sendData(response, publicRow(row));
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response, publicRow(result.row));
   });
 
   router.get(['/me/change-requests', '/change-requests'], async (request, response) => {
@@ -535,6 +626,9 @@ export function createAssignments(
   router.post('/me/change-requests', async (request, response) => {
     const principal = actor(response);
     if (!principal.roles.includes('student')) throw forbidden();
+    if (!(await people.settings(institutionOf(principal))).changeRequestsEnabled) {
+      throw conflict('The institution is not accepting new change requests.');
+    }
     const input = validate(requestInput, request.body);
     if (input.effectiveDate < localDate())
       throw conflict('Choose a current or future effective date.');
@@ -593,23 +687,24 @@ export function createAssignments(
         await current(institutionId, row.studentId, row.effectiveDate, row.direction, session)
       )[0];
       if (prior && !canManage(principal, 'assignments.manage', prior.serviceId)) throw forbidden();
-      if (input.decision === 'approved') {
-        await save(
-          principal,
-          {
-            studentId: row.studentId,
-            serviceId: row.serviceId,
-            stopId: row.stopId,
-            direction: row.direction,
-            activeFrom: row.effectiveDate,
-            reason: input.note,
-            acknowledgeCapacity: input.acknowledgeCapacity,
-          },
-          response.locals.requestId,
-          session,
-          prior?._id,
-        );
-      }
+      const assignment =
+        input.decision === 'approved'
+          ? await save(
+              principal,
+              {
+                studentId: row.studentId,
+                serviceId: row.serviceId,
+                stopId: row.stopId,
+                direction: row.direction,
+                activeFrom: row.effectiveDate,
+                reason: input.note,
+                acknowledgeCapacity: input.acknowledgeCapacity,
+              },
+              response.locals.requestId,
+              session,
+              prior?._id,
+            )
+          : undefined;
       const decision = {
         state: input.decision,
         decisionNote: input.note,
@@ -625,9 +720,10 @@ export function createAssignments(
         session,
         input.note,
       );
-      return { ...row, ...decision };
+      return { row: { ...row, ...decision }, accessEvent: assignment?.accessEvent };
     });
-    sendData(response, publicRow(result));
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response, publicRow(result.row));
   });
 
   return {

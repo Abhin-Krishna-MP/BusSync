@@ -61,6 +61,13 @@ export function counts(rows: Pick<ManifestRow, 'leaveState' | 'boardingState'>[]
   return result;
 }
 
+export function canReadManifest(principal: Principal, serviceId: string) {
+  return (
+    canManage(principal, 'attendance.manage', serviceId) ||
+    canManage(principal, 'leave.manage', serviceId)
+  );
+}
+
 export function createManifests(
   storage: Storage,
   assignments: Assignments,
@@ -148,12 +155,17 @@ export function createManifests(
       retained.add(studentId);
       const prior = known.get(studentId);
       const leaveState = leave.has(studentId) ? 'not_travelling' : 'expected';
+      // A reassignment must not overwrite the stop where attendance was recorded.
+      const assignmentId =
+        prior && prior.boardingState !== 'unconfirmed' ? prior.assignmentId : assignment._id;
+      const manifestStopId = prior && prior.boardingState !== 'unconfirmed' ? prior.stopId : stopId;
       if (
         prior &&
         !prior.removed &&
-        prior.assignmentId === assignment._id &&
-        prior.stopId === stopId &&
-        prior.leaveState === leaveState
+        prior.assignmentId === assignmentId &&
+        prior.stopId === manifestStopId &&
+        prior.leaveState === leaveState &&
+        prior.name === name
       )
         continue;
       changed = true;
@@ -167,7 +179,7 @@ export function createManifests(
             studentId,
             boardingState: 'unconfirmed',
           },
-          $set: { assignmentId: assignment._id, stopId, name, leaveState, removed: false },
+          $set: { assignmentId, stopId: manifestStopId, name, leaveState, removed: false },
           $inc: { version: 1 },
         },
         { upsert: true, session },
@@ -241,14 +253,19 @@ export function createManifests(
   async function authorizedTrip(
     principal: Principal,
     id: string,
-    capability = 'attendance.manage',
+    capability: 'attendance.manage' | 'leave.manage' | 'read' = 'attendance.manage',
+    session?: Transaction,
   ) {
     if (!transport) throw unavailable('Transport trips have not been connected.');
     const institutionId = institutionOf(principal);
-    const trip = await transport.trip(institutionId, id);
+    const trip = await transport.trip(institutionId, id, session);
     if (!trip || trip.institutionId !== institutionId) throw missing();
     const assignedDriver = principal.roles.includes('driver') && trip.driverId === principal.userId;
-    if (!assignedDriver && !canManage(principal, capability, trip.serviceId)) throw forbidden();
+    const scoped =
+      capability === 'read'
+        ? canReadManifest(principal, trip.serviceId)
+        : canManage(principal, capability, trip.serviceId);
+    if (!assignedDriver && !scoped) throw forbidden();
     return trip;
   }
 
@@ -264,10 +281,44 @@ export function createManifests(
       .toArray();
   }
 
+  async function summariesFor(institutionId: string, tripIds: string[]) {
+    const existing = await (
+      await headers()
+    ).distinct('tripId', {
+      institutionId,
+      tripId: { $in: tripIds },
+    });
+    const summaries = new Map(existing.map((id) => [id, counts([])]));
+    if (!existing.length) return summaries;
+    const condition = (field: string, value: string) => ({
+      $sum: { $cond: [{ $eq: [field, value] }, 1, 0] },
+    });
+    type Totals = ReturnType<typeof counts>;
+    const entries = await (
+      await rows()
+    )
+      .aggregate<Totals & { _id: string }>([
+        { $match: { institutionId, tripId: { $in: existing }, removed: { $ne: true } } },
+        {
+          $group: {
+            _id: '$tripId',
+            expected: condition('$leaveState', 'expected'),
+            notTravelling: condition('$leaveState', 'not_travelling'),
+            boarded: condition('$boardingState', 'boarded'),
+            notBoarded: condition('$boardingState', 'not_boarded'),
+            unconfirmed: condition('$boardingState', 'unconfirmed'),
+          },
+        },
+      ])
+      .toArray();
+    for (const { _id, ...entry } of entries) summaries.set(_id, entry);
+    return summaries;
+  }
+
   const router = Router();
   router.get('/trips/:id/manifest', async (request, response) => {
     const principal = actor(response);
-    const trip = await authorizedTrip(principal, requestId(request.params.id));
+    const trip = await authorizedTrip(principal, requestId(request.params.id), 'read');
     const stop = request.query.stopId === undefined ? undefined : requestId(request.query.stopId);
     const header = await (
       await headers()
@@ -326,8 +377,15 @@ export function createManifests(
         `service:${trip.serviceId}:${trip.direction}`,
         session,
       );
-      if (!(await transport.boardingAllowed(trip)))
+      const current = await authorizedTrip(principal, trip.id, 'attendance.manage', session);
+      if (
+        current.serviceId !== trip.serviceId ||
+        current.direction !== trip.direction ||
+        !['ready', 'in_progress', 'interrupted'].includes(current.status) ||
+        !(await transport.boardingAllowed(current, session))
+      ) {
         throw conflict('The vehicle is no longer available for boarding updates.');
+      }
       if (
         await (
           await headers()
@@ -395,6 +453,7 @@ export function createManifests(
     authorizedTrip,
     notifyUpdated,
     list,
+    summariesFor,
     async hasManifest(trip: TripSnapshot) {
       return !!(await (
         await headers()

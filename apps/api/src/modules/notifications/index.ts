@@ -88,6 +88,7 @@ export function createNotifications(
     { key: { institutionId: 1, recipientId: 1, eventId: 1 }, unique: true },
     { key: { institutionId: 1, recipientId: 1, _id: -1 } },
     { key: { pushState: 1, nextAttempt: 1, leaseUntil: 1 } },
+    { key: { institutionId: 1, expiresAt: 1, pushState: 1 } },
     { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
   ]);
   const devices = storage.collection<Device>('pushDevices', [
@@ -136,7 +137,7 @@ export function createNotifications(
         upsert: true,
       },
     }));
-    await collection.bulkWrite(operations, { ordered: true, session });
+    await collection.bulkWrite(operations, { ordered: !!session, session });
   }
 
   async function revokeSession(sessionId: string, session: Transaction) {
@@ -179,7 +180,7 @@ export function createNotifications(
     if (!parsed.success) return;
     const { stopId, capturedAt, distanceM, etaSeconds } = parsed.data;
     const age = now.getTime() - Date.parse(capturedAt);
-    if (age < 0 || age > 45_000 || distanceM > 800 || etaSeconds > 180 || etaSeconds === 0) return;
+    if (age < 0 || age > 120_000 || etaSeconds === 0) return;
     const { institutionId, tripId, serviceId } = event.scope;
     const trip = await transport.trip(institutionId, tripId);
     if (
@@ -188,6 +189,14 @@ export function createNotifications(
       trip.serviceId !== serviceId ||
       trip.status !== 'in_progress' ||
       !trip.stopIds.includes(stopId)
+    )
+      return;
+    const policy = await people.settings(institutionId);
+    if (
+      !policy.approachingAlertsEnabled ||
+      age > policy.approachingFreshnessSeconds * 1000 ||
+      distanceM > policy.approachingDistanceMeters ||
+      etaSeconds > policy.approachingEtaSeconds
     )
       return;
     const roster = await assignments.roster(
@@ -299,7 +308,7 @@ export function createNotifications(
           ? 'pending'
           : accepted.size
           ? 'accepted'
-          : registered.length
+          : finished.size || retry
           ? 'failed'
           : 'disabled';
       await collection.updateOne(
@@ -311,6 +320,18 @@ export function createNotifications(
       );
     }
     return processed;
+  }
+
+  async function deliverySummary(institutionId: string) {
+    const result = { pending: 0, accepted: 0, failed: 0, disabled: 0 };
+    const counts = await (await notices())
+      .aggregate<{ _id: keyof typeof result; count: number }>([
+        { $match: { institutionId, expiresAt: { $gt: new Date() } } },
+        { $group: { _id: '$pushState', count: { $sum: 1 } } },
+      ])
+      .toArray();
+    for (const { _id, count } of counts) if (Object.hasOwn(result, _id)) result[_id] = count;
+    return { ...result, configured: !!push };
   }
 
   const router = Router();
@@ -471,6 +492,7 @@ export function createNotifications(
     leaveCorrection,
     consume,
     dispatchPending,
+    deliverySummary,
     initialize: [notices, devices],
     setAccessCheck(access: Access) {
       canView = access;

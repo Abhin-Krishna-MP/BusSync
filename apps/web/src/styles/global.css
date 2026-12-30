@@ -523,6 +523,14 @@ img {
   border-radius: 0.87rem;
   background: rgb(8 46 28 / 28%);
 }
+.journey-update {
+  color: #e6f1df;
+  font-size: 0.82rem;
+}
+.journey-update strong {
+  color: #f8fff6;
+  margin-inline-end: 0.2rem;
+}
 .journey-timing {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

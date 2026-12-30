@@ -4,7 +4,9 @@ import {
   announcementSeveritySchema,
   directionSchema,
   entityIdSchema,
+  operationalNoticeDataSchema,
   serviceDateSchema,
+  type EventEnvelope,
   type Principal,
 } from '@busync/contracts';
 import { validate } from '../../middleware/validate.js';
@@ -12,6 +14,7 @@ import { sendData } from '../../utils/http.js';
 import type { Assignments } from '../assignments/index.js';
 import type { TransportQueries, TripSnapshot } from '../assignments/transport.js';
 import type { Audit } from '../audit/index.js';
+import { digest } from '../auth/secrets.js';
 import type { Emit } from '../communities/index.js';
 import type { Notifications } from '../notifications/index.js';
 import type { Users } from '../users/index.js';
@@ -20,6 +23,7 @@ import {
   assertManage,
   canManage,
   conflict,
+  duplicate,
   forbidden,
   institutionOf,
   localDate,
@@ -45,7 +49,8 @@ const inputSchema = z.strictObject({
 });
 type Input = z.infer<typeof inputSchema>;
 interface Announcement extends TenantRow, Input {
-  authorId: string;
+  authorId?: string;
+  sourceEventId?: string;
   pinned: boolean;
   status: 'draft' | 'published' | 'retracted';
   delivery: 'draft' | 'inbox' | 'retracted';
@@ -93,6 +98,7 @@ export function createAnnouncements(
   notifications: Notifications,
   emit: Emit,
   transport?: TransportQueries,
+  communityServiceFor?: (principal: Principal, id: string) => Promise<string>,
 ) {
   const collection = storage.collection<Announcement>('announcements', [
     { key: { institutionId: 1, _id: -1 } },
@@ -218,7 +224,30 @@ export function createAnnouncements(
     return role === 'driver' ? `/announcements/${id}` : `/${role}/announcements?notice=${id}`;
   }
 
-  async function event(row: Announcement, state: 'published' | 'retracted') {
+  async function persistInbox(
+    row: Announcement,
+    selection: Awaited<ReturnType<typeof targets>>,
+    now: Date,
+    session: Transaction,
+  ) {
+    const audience = await recipients(row.institutionId, selection, localDate(now), session);
+    await notifications.enqueueMany(
+      audience.map((user) => ({
+        institutionId: row.institutionId,
+        recipientId: user._id,
+        eventId: row._id,
+        type: 'announcement',
+        title: row.title,
+        message: 'A transport announcement is available.',
+        severity: row.severity,
+        expiresAt: new Date(row.expiresAt),
+        href: href(user.roles, row._id),
+      })),
+      session,
+    );
+  }
+
+  async function event(row: Announcement, state: 'published' | 'retracted' | 'updated') {
     for (const serviceId of row.serviceIds) {
       await emit({
         eventId: `${row._id}:${row.version}:${serviceId}`,
@@ -270,21 +299,7 @@ export function createAnnouncements(
           session,
         });
       else await records.insertOne(row, { session });
-      const audience = await recipients(institutionId, selection, localDate(now), session);
-      await notifications.enqueueMany(
-        audience.map((user) => ({
-          institutionId,
-          recipientId: user._id,
-          eventId: row._id,
-          type: 'announcement',
-          title: row.title,
-          message: 'A transport announcement is available.',
-          severity: row.severity,
-          expiresAt: new Date(row.expiresAt),
-          href: href(user.roles, row._id),
-        })),
-        session,
-      );
+      await persistInbox(row, selection, now, session);
       await audit.append(
         principal,
         'announcement.published',
@@ -297,6 +312,125 @@ export function createAnnouncements(
     });
     await event(saved, 'published');
     return saved;
+  }
+
+  async function consumeOperationalNotice(envelope: EventEnvelope, now = new Date()) {
+    if (
+      envelope.type !== 'trip.operational_notice.requested' ||
+      !transport ||
+      !envelope.scope.tripId
+    )
+      return;
+    const data = operationalNoticeDataSchema.safeParse(envelope.data);
+    const occurredAt = Date.parse(envelope.occurredAt);
+    const expiresAt = new Date(occurredAt + 24 * 3_600_000);
+    if (
+      !data.success ||
+      !Number.isFinite(occurredAt) ||
+      occurredAt > now.getTime() + 120_000 ||
+      expiresAt <= now
+    )
+      return;
+    const { institutionId, tripId, serviceId } = envelope.scope;
+    const trip = await transport.trip(institutionId, tripId);
+    if (
+      !trip ||
+      trip.institutionId !== institutionId ||
+      (serviceId && trip.serviceId !== serviceId)
+    )
+      return;
+    const { category, state, delayMinutes } = data.data;
+    if (
+      (category === 'cancellation' && (trip.status !== 'cancelled' || state !== 'active')) ||
+      (category !== 'cancellation' && trip.status === 'cancelled')
+    )
+      return;
+
+    const copy = {
+      cancellation: [
+        'Journey cancelled',
+        'This bus journey has been cancelled. Check with transport support if you need assistance.',
+      ],
+      delay:
+        state === 'resolved'
+          ? [
+              'Bus delay resolved',
+              'Transport staff have marked the delay as resolved. Check the journey for the latest schedule.',
+            ]
+          : [
+              'Bus journey delayed',
+              delayMinutes === undefined
+                ? 'Transport staff have reported a delay. Check the journey for updates.'
+                : `Transport staff reported an estimated ${delayMinutes}-minute delay. Check the journey for updates.`,
+            ],
+      breakdown:
+        state === 'resolved'
+          ? [
+              'Bus disruption resolved',
+              'Transport staff have resolved the vehicle disruption. Check the journey for updates.',
+            ]
+          : [
+              'Bus journey interrupted',
+              'Transport staff reported a vehicle disruption. Check the journey for instructions.',
+            ],
+      route_change: [
+        'Journey route updated',
+        'Check your journey for the updated route and pickup information.',
+      ],
+      vehicle_change: [
+        'Journey vehicle changed',
+        'Check your journey for the updated bus details.',
+      ],
+    };
+    const [title, body] = copy[category];
+    if (!title || !body) return;
+    const row: Announcement = {
+      _id: digest(`transport-notice:${institutionId}:${envelope.eventId}`).slice(0, 24),
+      institutionId,
+      sourceEventId: envelope.eventId,
+      title,
+      body,
+      serviceIds: [trip.serviceId],
+      tripIds: [trip.id],
+      audience: 'trips',
+      severity:
+        category === 'cancellation' ? 'critical' : state === 'resolved' ? 'info' : 'warning',
+      effectiveAt: new Date(occurredAt).toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      status: 'published',
+      delivery: 'inbox',
+      version: 1,
+      pinned: category === 'cancellation',
+    };
+    const saved = await storage
+      .transaction(async (session) => {
+        const records = await collection();
+        const prior = await records.findOne({ _id: row._id, institutionId }, { session });
+        if (prior) return null;
+        await records.insertOne(row, { session });
+        await persistInbox(
+          row,
+          { serviceIds: row.serviceIds, tripIds: row.tripIds, trips: [trip] },
+          now,
+          session,
+        );
+        return row;
+      })
+      .catch(async (error: unknown) => {
+        if (
+          duplicate(error) &&
+          (await (
+            await collection()
+          ).findOne({
+            _id: row._id,
+            institutionId,
+            sourceEventId: envelope.eventId,
+          }))
+        )
+          return null;
+        throw error;
+      });
+    if (saved) await event(saved, 'published');
   }
 
   async function canRead(principal: Principal, row: Announcement) {
@@ -368,6 +502,40 @@ export function createAnnouncements(
       await scan.close();
     }
     sendPage(response, visible, limit, dto);
+  });
+
+  async function highlighted(principal: Principal, serviceId?: string) {
+    const scan = (await collection())
+      .find({
+        institutionId: institutionOf(principal),
+        status: 'published',
+        expiresAt: { $gt: new Date().toISOString() },
+        $or: [{ pinned: true }, { severity: { $in: ['warning', 'critical'] } }],
+        ...(serviceId && { serviceIds: serviceId }),
+      })
+      .sort({ pinned: -1, _id: -1 })
+      .batchSize(20);
+    const rows = [];
+    try {
+      for await (const row of scan) {
+        if (await canRead(principal, row)) rows.push(dto(row));
+        if (rows.length === 10) break;
+      }
+    } finally {
+      await scan.close();
+    }
+    return rows;
+  }
+
+  router.get('/announcements/pinned', async (_request, response) => {
+    sendData(response, await highlighted(actor(response)));
+  });
+
+  router.get('/communities/:id/announcements', async (request, response) => {
+    const principal = actor(response);
+    if (!communityServiceFor) throw missing();
+    const serviceId = await communityServiceFor(principal, requestId(request.params.id));
+    sendData(response, await highlighted(principal, serviceId));
   });
 
   router.get('/announcements/trip-options', async (request, response) => {
@@ -519,13 +687,14 @@ export function createAnnouncements(
       );
       return result;
     });
-    if (action === 'retract') await event(updated, 'retracted');
+    await event(updated, action === 'retract' ? 'retracted' : 'updated');
     sendData(response, dto(updated));
   });
 
   return {
     router,
     publish,
+    consumeOperationalNotice,
     initialize: collection,
     async canView(principal: Principal, id: string) {
       const row = await (

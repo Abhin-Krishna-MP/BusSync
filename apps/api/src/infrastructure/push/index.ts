@@ -12,12 +12,17 @@ export function createFcmSender(options: {
   projectId: string;
   webOrigin?: string;
   accessToken: () => Promise<string>;
+  invalidateToken?: (token: string) => void;
   fetch?: typeof fetch;
 }): PushSender {
   const fetcher = options.fetch ?? fetch;
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(
     options.projectId,
   )}/messages:send`;
+  const webOrigin = options.webOrigin ? new URL(options.webOrigin) : undefined;
+  if (webOrigin && (webOrigin.protocol !== 'https:' || webOrigin.username || webOrigin.password)) {
+    throw new Error('FCM web links require a trusted HTTPS origin.');
+  }
   const errorSchema = z.object({
     error: z.object({
       details: z.array(z.object({ errorCode: z.string().optional() })).optional(),
@@ -27,6 +32,8 @@ export function createFcmSender(options: {
     async send(device, notice) {
       try {
         const bearer = await options.accessToken();
+        const link = webOrigin && new URL(notice.href, webOrigin);
+        const webLink = link && link.origin === webOrigin?.origin ? link.href : undefined;
         const response = await fetcher(endpoint, {
           method: 'POST',
           redirect: 'error',
@@ -38,13 +45,14 @@ export function createFcmSender(options: {
               notification: { title: notice.title, body: 'Open Busync to view the update.' },
               data: { href: notice.href },
               ...(device.platform === 'web' &&
-                options.webOrigin && {
-                  webpush: { fcm_options: { link: new URL(notice.href, options.webOrigin).href } },
+                webLink && {
+                  webpush: { fcm_options: { link: webLink } },
                 }),
             },
           }),
         });
         if (response.ok) return 'accepted';
+        if (response.status === 401) options.invalidateToken?.(bearer);
         const parsed = errorSchema.safeParse(await response.json().catch(() => null));
         if (
           parsed.success &&

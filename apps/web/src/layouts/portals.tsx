@@ -19,7 +19,7 @@ const navigation: Record<WebRole, NavItem[]> = {
   ],
   staff: [
     ['', 'Overview', '⌂'],
-    ['manifests', 'Trip manifests', '▤', 'attendance.manage'],
+    ['manifests', 'Trip manifests', '▤', ['attendance.manage', 'leave.manage']],
     ['assignments', 'Student assignments', '↝', 'assignments.manage'],
     ...communication,
     ['reports', 'Reports', '◩', 'reports.view'],
@@ -51,7 +51,9 @@ function Workspace({ role }: { role: WebRole }) {
     ([, , , capability]) =>
       !capability ||
       session.principal.roles.includes('admin') ||
-      session.principal.scope.capabilities.includes(capability),
+      [capability]
+        .flat()
+        .some((permission) => session.principal.scope.capabilities.includes(permission)),
   );
   const name = session.profile.name;
   const initials = name

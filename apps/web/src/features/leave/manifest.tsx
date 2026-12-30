@@ -158,6 +158,9 @@ export function ManifestPanel({
   const action = useAction();
   const [edit, setEdit] = useState<{ id: string; kind: 'boarding' | 'leave' }>();
   const { trip, rows, counts, finalized } = data;
+  const allowBoarding =
+    session?.principal.roles.includes('admin') ||
+    session?.principal.scope.capabilities.includes('attendance.manage');
   const allowLeave =
     session?.principal.roles.includes('admin') ||
     session?.principal.scope.capabilities.includes('leave.manage');
@@ -310,15 +313,16 @@ export function ManifestPanel({
                           </form>
                         ) : (
                           <div className="action-row">
-                            {['ready', 'in_progress', 'interrupted'].includes(trip.status) && (
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => setEdit({ id: row.studentId, kind: 'boarding' })}
-                              >
-                                Boarding
-                              </button>
-                            )}
+                            {allowBoarding &&
+                              ['ready', 'in_progress', 'interrupted'].includes(trip.status) && (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => setEdit({ id: row.studentId, kind: 'boarding' })}
+                                >
+                                  Boarding
+                                </button>
+                              )}
                             {allowLeave && (
                               <button
                                 type="button"
