@@ -585,7 +585,28 @@ test(
     });
     await domain.consumeTransportEvent(approach, now);
     await domain.consumeTransportEvent({ ...approach, eventId: 'test:eta:2' }, now);
-    assert.equal((await data('/me/notifications', z.array(idSchema), { user: student })).length, 1);
+    const approachInbox = await data('/me/notifications', z.array(z.object({ href: z.string() })), {
+      user: student,
+    });
+    assert.deepEqual(approachInbox, [{ href: `/student/track/${northTripId}` }]);
+
+    const driverDisruption = {
+      ...approach,
+      type: 'trip.disruption.created',
+      eventId: 'test:breakdown:1',
+      data: { kind: 'breakdown' },
+    };
+    await domain.consumeTransportEvent(driverDisruption, now);
+    await domain.consumeTransportEvent(driverDisruption, now);
+    const disruptionInbox = await data(
+      '/me/notifications',
+      z.array(z.object({ title: z.string() })),
+      { user: student },
+    );
+    assert.equal(
+      disruptionInbox.filter(({ title }) => title === 'Bus journey interrupted').length,
+      1,
+    );
 
     await http('/institution', {
       user: admin,
@@ -632,16 +653,16 @@ test(
       { ...cancellation, scope: { ...cancellation.scope, serviceId: eastId } },
       now,
     );
-    assert.deepEqual(await data('/announcements/pinned', z.array(idSchema), { user: student }), []);
+    const homeNoticeTitles = () =>
+      data('/announcements/pinned', z.array(z.object({ title: z.string() })), { user: student });
+    assert.deepEqual(await homeNoticeTitles(), [{ title: 'Bus journey interrupted' }]);
     await domain.consumeTransportEvent(cancellation, now);
     await domain.consumeTransportEvent(cancellation, now);
-    const cancellations = await data(
-      '/announcements/pinned',
-      z.array(z.object({ title: z.string() })),
-      { user: student },
-    );
-    assert.deepEqual(cancellations, [{ title: 'Journey cancelled' }]);
-    assert.equal((await data('/me/notifications', z.array(idSchema), { user: student })).length, 1);
+    assert.deepEqual(await homeNoticeTitles(), [
+      { title: 'Journey cancelled' },
+      { title: 'Bus journey interrupted' },
+    ]);
+    assert.equal((await data('/me/notifications', z.array(idSchema), { user: student })).length, 2);
     assert.deepEqual(
       await data('/announcements/pinned', z.array(idSchema), { user: outsider }),
       [],

@@ -1,19 +1,15 @@
 import { once } from 'node:events';
-import express from 'express';
-import helmet from 'helmet';
-import { API_BASE_PATH } from '@busync/contracts';
 import { z } from 'zod';
+import { createApp } from '../../apps/api/src/app.js';
 import { loadConfig } from '../../apps/api/src/config/env.js';
 import { createMongo } from '../../apps/api/src/infrastructure/mongo/index.js';
-import { createEventBus } from '../../apps/api/src/infrastructure/events/index.js';
-import { webCors } from '../../apps/api/src/middleware/cors.js';
-import { handleError, notFound } from '../../apps/api/src/middleware/errors.js';
-import { requestContext } from '../../apps/api/src/middleware/request-context.js';
-import { healthRouter } from '../../apps/api/src/modules/health/index.js';
-import { createDeveloperB } from '../../apps/api/src/modules/auth/developer-b.js';
+import { transportMongo } from '../../apps/api/src/infrastructure/mongo/transport.js';
 import { hashPassword } from '../../apps/api/src/modules/auth/secrets.js';
 import { toPrincipal } from '../../apps/api/src/modules/users/index.js';
 import { localDate } from '../../apps/api/src/modules/users/storage.js';
+import { createRuntime } from '../../apps/api/src/workflows/runtime.js';
+import { tripSnapshot } from '../../apps/api/src/workflows/transport-queries.js';
+import type { Route, Schedule, Trip } from '../../apps/api/src/workflows/transport-types.js';
 import { createFixtureTransport, institutionId, northId } from './fixtures/transport.js';
 
 const environment = z
@@ -22,7 +18,13 @@ const environment = z
     BUSYNC_PREVIEW_PASSWORD: z.string().min(12).max(128),
   })
   .parse(process.env);
-const config = loadConfig();
+const config = loadConfig({
+  ...process.env,
+  BUSYNC_MFA_KEY: environment.BUSYNC_PREVIEW_KEY,
+  EVENT_ADAPTER: 'memory',
+  FIREBASE_PROJECT_ID: undefined,
+  FIREBASE_SERVICE_ACCOUNT_JSON: undefined,
+});
 const connectionString = new URL(config.MONGODB_URI);
 if (
   config.NODE_ENV === 'production' ||
@@ -43,13 +45,6 @@ const date =
   morning - now.getTime() > 45 * 60_000
     ? today
     : new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
-for (const [index, trip] of fixture.trips.entries()) {
-  trip.serviceDate = date;
-  trip.plannedStartAt = new Date(
-    `${date}T${trip.direction === 'morning' ? '08:15' : '16:30'}:00+05:30`,
-  ).toISOString();
-  trip.id = `4${date.replaceAll('-', '')}${String(index + 1).padStart(15, '0')}`;
-}
 const mongo = createMongo(config);
 const connection = await mongo.connect().catch(() => {
   throw new Error(
@@ -61,13 +56,9 @@ if (!topology?.setName || !topology.isWritablePrimary) {
   await mongo.close();
   throw new Error('The preview needs a writable local MongoDB replica set.');
 }
-const domain = createDeveloperB({
-  connect: mongo.connect,
-  mfaKey: Buffer.from(environment.BUSYNC_PREVIEW_KEY, 'hex'),
-  secureCookies: false,
-  transport: fixture.transport,
-  events: createEventBus('memory'),
-});
+const runtime = createRuntime(config, mongo.connect);
+const domain = runtime.people;
+if (!domain) throw new Error('Synthetic identity is unavailable.');
 await domain.initialize();
 
 const adminId = '110000000000000000000001';
@@ -127,9 +118,68 @@ await (
   },
   { upsert: true },
 );
-fixture.trips[0].driverId = driverId;
-for (const service of fixture.services)
+const { collection } = await transportMongo(mongo.connect).open();
+for (const service of fixture.services) {
+  await collection('services').updateOne(
+    { _id: service.id },
+    { $setOnInsert: { institutionId, code: service.code, name: service.name } },
+    { upsert: true },
+  );
   await domain.ensureCommunity({ institutionId, serviceId: service.id, name: service.name });
+}
+const vehicleId = '510000000000000000000001';
+await collection('vehicles').updateOne(
+  { _id: vehicleId },
+  { $setOnInsert: { institutionId, registration: 'DEMO-001', capacity: 30 } },
+  { upsert: true },
+);
+const stops: Route['stops'] = [];
+for (const [index, name] of ['Library Junction', 'Campus Gate'].entries()) {
+  const stopId = index === 0 ? fixture.trips[0].stopIds[0] : '300000000000000000000003';
+  const point = {
+    type: 'Point' as const,
+    coordinates: [76.324 + 0.008 * index, 10.015] as [number, number],
+  };
+  stops.push({ stopId, name, point, offsetMinutes: index * 25, radiusMetres: 60 });
+  await collection('stops').updateOne(
+    { _id: stopId },
+    { $setOnInsert: { institutionId, name, point } },
+    { upsert: true },
+  );
+}
+const route: Route = {
+  _id: '520000000000000000000001',
+  institutionId,
+  serviceId: northId,
+  published: true,
+  direction: 'morning',
+  effectiveFrom: '2026-01-01',
+  stops,
+  geometry: { type: 'LineString', coordinates: stops.map(({ point }) => point.coordinates) },
+};
+const schedule: Schedule = {
+  _id: '530000000000000000000001',
+  institutionId,
+  serviceId: northId,
+  vehicleId,
+  driverId,
+  direction: 'morning',
+  effectiveFrom: route.effectiveFrom,
+  weekdays: [0, 1, 2, 3, 4, 5, 6],
+  startTime: '08:15',
+  durationMinutes: 25,
+};
+await collection('routeVersions').updateOne(
+  { _id: route._id },
+  { $setOnInsert: route },
+  { upsert: true },
+);
+await collection('schedules').updateOne(
+  { _id: schedule._id },
+  { $setOnInsert: schedule },
+  { upsert: true },
+);
+
 const admin = await domain.users.find(institutionId, adminId);
 if (!admin) throw new Error('Synthetic administrator is missing.');
 const assignments = connection.db?.collection('assignments');
@@ -141,14 +191,35 @@ await assignments?.updateOne(
       studentId,
       serviceId: northId,
       direction: 'morning',
-      stopId: fixture.trips[0].stopIds[0],
+      stopId: stops[0].stopId,
       activeFrom: localDate(),
     },
   },
   { upsert: true },
 );
+const trip: Trip = {
+  _id: `4${date.replaceAll('-', '')}${'1'.padStart(15, '0')}`,
+  institutionId,
+  serviceId: northId,
+  scheduleId: schedule._id,
+  date,
+  startAt: new Date(`${date}T08:15:00+05:30`).toISOString(),
+  endAt: new Date(`${date}T08:40:00+05:30`).toISOString(),
+  driverId,
+  vehicleId,
+  status: 'ready',
+  version: 1,
+  route,
+  overrides: [],
+  stops: {},
+};
 await domain.storage.transaction(async (session) => {
-  await domain.ensureTripManifest(fixture.trips[0], session);
+  const current = await collection('trips').findOneAndUpdate(
+    { _id: trip._id },
+    { $setOnInsert: trip },
+    { upsert: true, returnDocument: 'after', session },
+  );
+  if (current) await domain.ensureTripManifest(tripSnapshot(current), session);
 });
 const notices = connection.db?.collection('announcements');
 if (!(await notices?.findOne({ institutionId, status: 'published' }))) {
@@ -168,26 +239,32 @@ if (!(await notices?.findOne({ institutionId, status: 'published' }))) {
   );
 }
 
-const app = express();
-app.disable('x-powered-by');
-app.use(requestContext, helmet(), webCors(config.WEB_ALLOWED_ORIGINS));
-app.use(
-  API_BASE_PATH,
-  express.json({ limit: '64kb' }),
-  healthRouter(mongo.ping),
-  domain.publicRouter,
-  domain.protectedRouter,
+const server = createApp({ config, checkDatabase: mongo.ping, runtime }).listen(
+  config.API_PORT,
+  config.API_HOST,
 );
-app.use(notFound, handleError);
-const server = app.listen(config.API_PORT, config.API_HOST);
 await once(server, 'listening');
 console.info(`Developer B preview listening on http://${config.API_HOST}:${config.API_PORT}`);
 console.info('Synthetic accounts are student, staff, admin and driver at @busync.example.');
 process.send?.('busync-preview-ready');
+let draining: Promise<unknown> | undefined;
+const worker = setInterval(() => {
+  if (draining) return;
+  draining = runtime.outbox
+    .drain()
+    .catch((error: unknown) => {
+      console.error('Preview could not deliver transport events.', error);
+    })
+    .finally(() => {
+      draining = undefined;
+    });
+}, 2000);
 const stop = () => {
+  clearInterval(worker);
   domain.stopEvents?.();
-  server.close(() => {
-    void mongo.close();
+  server.close(async () => {
+    await draining;
+    await mongo.close();
   });
 };
 process.on('SIGINT', stop);

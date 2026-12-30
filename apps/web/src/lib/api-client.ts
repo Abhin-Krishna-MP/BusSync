@@ -1,9 +1,4 @@
-import {
-  API_BASE_PATH,
-  apiErrorSchema,
-  apiResponseSchema,
-  type ApiResponse,
-} from '@busync/contracts';
+import { apiErrorSchema, apiResponseSchema, type ApiResponse } from '@busync/contracts';
 import type { z } from 'zod';
 import { loadPublicConfig } from './env';
 
@@ -19,8 +14,7 @@ export async function apiRequest<T extends z.ZodType>(
   responseSchema: T,
   init: RequestInit = {},
 ) {
-  const { VITE_API_URL } = loadPublicConfig();
-  const apiBase = VITE_API_URL ?? API_BASE_PATH;
+  const { VITE_API_URL: apiBase } = loadPublicConfig();
   const base = new URL(`${apiBase.replace(/\/+$/, '')}/`, window.location.origin);
   const url = new URL(`.${path}`, base);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) {
