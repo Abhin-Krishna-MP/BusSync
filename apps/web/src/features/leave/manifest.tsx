@@ -21,7 +21,7 @@ import { json, useIdentity } from '../identity/session';
 import { optionsSchema, tripSchema } from '../people/data';
 
 const resultSchema = z.object({ connected: z.boolean(), trips: z.array(tripSchema) });
-const manifestSchema = z.object({
+export const manifestSchema = z.object({
   trip: tripSchema,
   finalized: z.boolean(),
   counts: manifestCountsSchema,

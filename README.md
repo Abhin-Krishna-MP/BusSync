@@ -2,7 +2,7 @@
 
 A college transportation management platform for live bus tracking, route and stop information, private bus communities, leave reporting, passenger manifests, announcements and transport operations.
 
-**Project status:** Phase 0 scaffold. The API and web shell run locally against the v1.1 design baseline (18 December 2026). Production deployment and physical-device testing remain open.
+**Project status:** Developer A transport and the pulled Developer B modules are integrated locally. The MongoDB integration suite and Android debug build pass. Production deployment and physical-device testing remain open.
 
 ## Documentation
 
@@ -19,6 +19,11 @@ A college transportation management platform for live bus tracking, route and st
 | Private group, leave and inbox | Safe stopped-only updates | Communities, announcements and reports | Settings, audit and operation health |
 
 **Stack:** React/Vite/TypeScript, Express/Node.js, MongoDB Atlas/Mongoose, MapLibre + OSM-derived tile provider, Socket.IO/shared event adapter, Firebase Cloud Messaging, native Android location service (with React Native if chosen), and Vercel web/API hosting. Both developers share one monorepo and one data model. Free-tier-first; verify provider eligibility and quotas, Android behavior, event delivery and cost before a real pilot. No live student locations are collected.
+
+## Running transport
+
+See [Developer A delivery and verification](docs/developer-a-operations.md) for the integrated
+setup, requirement coverage, verification commands and remaining pilot work.
 
 ## Team and responsibilities
 
@@ -132,14 +137,20 @@ npm ci
 cp .env.example .env
 ```
 
-Start a local MongoDB Community instance. If MongoDB is installed and no instance is already running:
+Start a local MongoDB replica set. If MongoDB is installed and no instance is already running:
 
 ```bash
 mkdir -p data/mongo
-mongod --dbpath data/mongo --bind_ip 127.0.0.1 --port 27017
+mongod --dbpath data/mongo --bind_ip 127.0.0.1 --port 27017 --replSet busyncDev
 ```
 
-Use a separate database name per developer in `MONGODB_URI`, such as `busync_dev_a` and `busync_dev_b`. A separate local daemon per developer also works. Use synthetic data and keep the actual `.env` out of Git. From another terminal:
+Initialize this replica set from another terminal:
+
+```bash
+mongosh --quiet --eval 'rs.initiate({_id:"busyncDev",members:[{_id:0,host:"localhost:27017"}]})'
+```
+
+Use a separate database name per developer in `MONGODB_URI`, such as `mongodb://127.0.0.1:27017/busync_dev_a?replicaSet=busyncDev`. Set a stable, 64-character hex `BUSYNC_MFA_KEY` and follow the administrator bootstrap in the operations guide. Use synthetic data and keep the actual `.env` out of Git. From another terminal:
 
 ```bash
 npm run dev
@@ -154,7 +165,7 @@ npm test
 npm run build
 ```
 
-`npm test` uses synthetic fixtures and local loopback listeners, with no dependency on a running MongoDB server. `npm run seed:dev --silent` writes the synthetic identity fixture to stdout in development or test. A database seed is pending the owned Mongoose models. This command creates no accounts and the web and API never load its output. See the [Android workspace](apps/driver/README.md) for native initialization and build commands.
+`npm test` runs the base tests with local loopback listeners. Set `BUSYNC_TEST_MONGODB_URI` to a disposable replica set to include the database integration suites. `npm run seed:dev --silent` prints the synthetic identity fixture without writing to a database. See the [Android workspace](apps/driver/README.md) for build and device commands.
 
 ### Environment and deployment setup
 
@@ -162,19 +173,12 @@ npm run build
 | --- | --- |
 | API and database | Set `MONGODB_URI`. Configure `WEB_ALLOWED_ORIGINS` with the exact web origins when they differ from the local defaults. `API_HOST`, `API_PORT`, `MONGODB_SERVER_SELECTION_TIMEOUT_MS` and `MONGODB_MAX_POOL_SIZE` have local defaults. |
 | Web | Set `VITE_API_URL` to the versioned API base, including `/api/v1`. Vite defaults to the local API during development and a same-origin API path in a production build without this setting. `VITE_WS_URL` and `VITE_MAP_STYLE_URL` are reserved for the gateway and map. All `VITE_` values are public. |
-| Auth | `JWT_ACCESS_SECRET` and `REFRESH_TOKEN_SECRET` are reserved server-only variables. B will define validation and credential setup when the verifier is implemented. |
-| Realtime | `EVENT_ADAPTER` defaults to `disabled`. The process-local `memory` implementation is for dev/test. A will select a shared Socket.IO adapter after cross-instance verification. `REDIS_URL` is reserved for a Redis integration. |
-| Notifications | `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_JSON` are reserved server-only variables. B will configure Firebase only when delivery is implemented. |
+| Auth | Set the server-only `BUSYNC_MFA_KEY` to enable identity and transport. Use the same key across replicas that share an identity store. |
+| Realtime | `EVENT_ADAPTER` defaults to `disabled`. The process-local `memory` implementation is for dev/test. Set `EVENT_ADAPTER=mongo` for shared trip updates over authenticated server-sent events. |
+| Notifications | Set server-only `FIREBASE_PROJECT_ID` with Application Default Credentials or `FIREBASE_SERVICE_ACCOUNT_JSON` to enable push delivery. |
 | Map tiles | A will choose a licensed MapLibre style/tile provider and confirm attribution before setting `VITE_MAP_STYLE_URL`. |
 | GitHub | Replace the two CODEOWNERS handles, give both developers repository access and set up the main-branch PR/CI checks. |
 | Vercel | Set up web and Express projects with roots `apps/web` and `apps/api`. Allow each project to include source files outside its root for npm workspaces. Put `VITE_API_URL` on the web project and the MongoDB URI and allowed origins on the API project. Confirm preview/production origins, deployment behavior and provider eligibility before activation. |
-
-### Phase 0 status and handoff
-
-- **Implemented:** one npm workspace and lockfile, CI definition, API config and middleware, MongoDB connection reuse and readiness, Zod contracts, an event adapter interface and local implementation, role-gated React layouts and a startup screen, provisional design tokens, geographic types, a synthetic fixture runner and foundational tests.
-- **Developer A:** confirm the common and transport wire formats with B, including identifier and status conventions and pagination caps. Verify Vercel with a disposable database. Choose the React Native/Kotlin template and test a foreground service on a physical Android device. Begin the P1 fleet, service, route and calendar queries B needs.
-- **Developer B:** implement verified sessions and scoped authorization, including the synthetic sign-in and disabled-account gate specified for P0. Wire verified identity into the web shell, then implement people, assignments and private community provisioning against A's transport contracts.
-- **Open decisions and limits:** review the role and scope vocabulary, provider settings, Android SDK/device targets and provisional styling together. Android is a documented workspace. Socket.IO gateway, durable outbox, MapLibre, PWA/offline support, FCM and domain features remain scheduled for later work. Deployment and hosted CI still need a configured repository and preview projects. The source specification preserves the complete rollout criteria.
 
 ## Git workflow
 

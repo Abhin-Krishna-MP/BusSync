@@ -52,6 +52,24 @@ const Reports = lazy(() =>
   import('../features/reports').then((page) => ({ default: page.Reports })),
 );
 
+const TransportJourneys = lazy(() =>
+  import('../features/transport').then((page) => ({ default: page.TransportJourneys })),
+);
+const TransportTrip = lazy(() =>
+  import('../features/transport').then((page) => ({ default: page.TransportTrip })),
+);
+const TransportSetup = lazy(() =>
+  import('../features/transport/setup').then((page) => ({ default: page.TransportSetup })),
+);
+const TransportHealth = lazy(() =>
+  import('../features/transport/setup').then((page) => ({ default: page.TransportHealth })),
+);
+const transportOperations = [
+  { path: 'transport', element: <TransportJourneys operations /> },
+  { path: 'transport/setup', element: <TransportSetup /> },
+  { path: 'transport/:tripId', element: <TransportTrip operations /> },
+];
+
 const communication = [
   { path: 'communities', element: <Communities /> },
   { path: 'announcements', element: <Announcements /> },
@@ -106,6 +124,8 @@ const router = createBrowserRouter([
         element: <StudentLayout />,
         children: [
           { index: true, element: <StudentHome /> },
+          { path: 'track', element: <TransportJourneys /> },
+          { path: 'track/:tripId', element: <TransportTrip /> },
           ...communication,
           { path: 'leave', element: <StudentLeave /> },
           { path: 'profile', element: <Profile /> },
@@ -118,6 +138,7 @@ const router = createBrowserRouter([
           { index: true, element: <StaffHome /> },
           ...communication,
           ...operations,
+          ...transportOperations,
           { path: 'profile', element: <Profile /> },
         ],
       },
@@ -126,8 +147,10 @@ const router = createBrowserRouter([
         element: <AdminLayout />,
         children: [
           { index: true, element: <AdminHome /> },
+          { path: 'transport/health', element: <TransportHealth /> },
           ...communication,
           ...operations,
+          ...transportOperations,
           { path: 'users', element: <UsersPage /> },
           { path: 'audit', element: <AuditPage /> },
           { path: 'settings', element: <InstitutionSettings /> },

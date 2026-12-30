@@ -8,7 +8,9 @@ export interface EventBus {
   subscribe(handler: EventHandler): () => void;
 }
 
-export function createEventBus(adapter: ApiConfig['EVENT_ADAPTER']): EventBus | undefined {
+export function createEventBus(
+  adapter: Exclude<ApiConfig['EVENT_ADAPTER'], 'mongo'>,
+): EventBus | undefined {
   if (adapter === 'disabled') return undefined;
 
   const handlers = new Map<symbol, EventHandler>();

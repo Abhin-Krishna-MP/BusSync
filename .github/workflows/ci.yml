@@ -23,5 +23,39 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - name: Start synthetic MongoDB replica set
+        run: |
+          docker run --detach --name busync-ci-mongo --publish 127.0.0.1:27017:27017 mongo:8.0 --replSet busyncCI --bind_ip_all
+          for attempt in {1..30}; do
+            if docker exec busync-ci-mongo mongosh --quiet --eval 'rs.initiate({_id:"busyncCI",members:[{_id:0,host:"localhost:27017"}]})'; then
+              break
+            fi
+            sleep 1
+          done
+          for attempt in {1..30}; do
+            if docker exec busync-ci-mongo mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - run: npm test
+        env:
+          BUSYNC_TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=busyncCI&directConnection=true
       - run: npm run build
+
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
+        working-directory: apps/driver/android

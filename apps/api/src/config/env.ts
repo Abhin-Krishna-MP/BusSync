@@ -9,6 +9,21 @@ const originSchema = z.url({ protocol: /^https?$/ }).transform((value, context) 
   return url.origin;
 });
 
+const firebaseAccount = z.object({
+  type: z.literal('service_account'),
+  client_email: z.email(),
+  private_key: z.string().startsWith('-----BEGIN PRIVATE KEY-----'),
+});
+const optionalText = (value: unknown) => (value === '' ? undefined : value);
+const firebaseCredentials = z.preprocess((value) => {
+  if (typeof value !== 'string' || !value) return optionalText(value);
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return null;
+  }
+}, firebaseAccount.optional());
+
 const configSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -27,7 +42,22 @@ const configSchema = z
       )
       .pipe(z.array(originSchema))
       .optional(),
-    EVENT_ADAPTER: z.enum(['disabled', 'memory']).default('disabled'),
+    BUSYNC_MFA_KEY: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z
+        .string()
+        .regex(/^[a-fA-F0-9]{64}$/)
+        .optional(),
+    ),
+    FIREBASE_PROJECT_ID: z.preprocess(
+      optionalText,
+      z
+        .string()
+        .regex(/^[a-z][a-z0-9-]{5,62}$/)
+        .optional(),
+    ),
+    FIREBASE_SERVICE_ACCOUNT_JSON: firebaseCredentials,
+    EVENT_ADAPTER: z.enum(['disabled', 'memory', 'mongo']).default('disabled'),
   })
   .superRefine((config, context) => {
     if (config.NODE_ENV === 'production' && config.EVENT_ADAPTER === 'memory') {
