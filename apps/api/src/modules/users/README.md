@@ -1,5 +1,5 @@
 # Users
 
-Developer B. Planned. Own institutions, users, student/driver profiles and staff scopes. Export scoped profile queries for assignments and driver scheduling. Imports require preview and validated commit.
+Institution settings, account provisioning, profile and role management, service scopes, password reset codes, and previewed CSV imports.
 
-Requirements — AUTH-01–06, ADM-01.
+See the [Developer B integration guide](../auth/README.md).

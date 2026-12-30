@@ -1,5 +1,5 @@
 # Reports
 
-Developer B. Planned. Own scoped reports and exports. Combine published transport and people query services. Maintain privacy in summaries and exports.
+Permission-scoped operations summaries, trip manifest counts, and sanitized aggregate CSV export with audit.
 
-Requirements — OPS-05–06, ADM-01–03.
+See the [Developer B integration guide](../auth/README.md).

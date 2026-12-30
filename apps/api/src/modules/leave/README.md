@@ -1,5 +1,5 @@
 # Leave
 
-Developer B. Planned. Own date- and direction-specific non-travel reports. Export effective leave queries and update B’s manifest in the authoritative workflow. Preserve attendance as a separate state.
+Trip-aware non-travel reports, date and direction validation, institutional cutoff, cancellation, and audited late correction.
 
-Requirements — LEAVE-01–04.
+See the [Developer B integration guide](../auth/README.md).

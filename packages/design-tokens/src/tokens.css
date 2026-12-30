@@ -1,18 +1,20 @@
 :root {
-  --color-background: #f6f5ef;
+  --color-background: #f3f5f0;
   --color-surface: #ffffff;
-  --color-ink: #17251f;
-  --color-muted: #465a51;
-  --color-border: #d4ded6;
-  --color-brand: #174d3b;
-  --color-brand-soft: #e6eee8;
-  --color-success: #246145;
-  --color-warning: #825516;
-  --color-error: #9c352b;
-  --color-info: #28547d;
+  --color-ink: #172b21;
+  --color-muted: #506358;
+  --color-border: #d9e3d9;
+  --color-brand: #1b5438;
+  --color-brand-soft: #e5f0e5;
+  --color-brand-dark: #153e2a;
+  --color-lime: #e0f2bb;
+  --color-success: #1f6741;
+  --color-warning: #775013;
+  --color-error: #962c30;
+  --color-info: #245b79;
 
-  --font-body: 'DM Sans', system-ui, sans-serif;
-  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-body: 'DM Sans', 'Avenir Next', system-ui, sans-serif;
+  --font-display: 'DM Sans', 'Avenir Next', system-ui, sans-serif;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -21,9 +23,9 @@
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-12: 3rem;
-  --radius-sm: 0.5rem;
+  --radius-sm: 0.55rem;
   --radius-md: 1rem;
-  --radius-lg: 1.5rem;
+  --radius-lg: 1.55rem;
   --breakpoint-tablet: 48rem;
   --breakpoint-desktop: 64rem;
 }

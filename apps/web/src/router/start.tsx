@@ -1,49 +1,207 @@
-import { LoadingState } from '../components/states';
-import { Link } from 'react-router';
-import { useApiHealth } from '../hooks/use-api-health';
+import { loginResultSchema, sessionSchema } from '@busync/contracts';
+import { useState } from 'react';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
+import { z } from 'zod';
+import { Feedback, Field, useAction } from '../components/workspace';
+import { json, useIdentity } from '../features/identity/session';
+import { apiRequest, ApiClientError } from '../lib/api-client';
+import { portal } from './require-role';
 
-export function Start() {
-  const { status, retry } = useApiHealth();
-  const label = {
-    loading: 'Checking service availability',
-    ready: 'Service available',
-    unavailable: 'Service unavailable',
-  }[status];
+export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset' }) {
+  const { session, loading, error, accept } = useIdentity();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const [code] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1)).get('code') ?? '',
+  );
+  const [stage, setStage] = useState<{
+    challenge: string;
+    setupSecret?: string;
+    setupUri?: string;
+  }>();
+  const [done, setDone] = useState(false);
+  const action = useAction();
+  const next = typeof location.state?.next === 'string' ? location.state.next : '';
+  const home = session ? portal(session.principal.roles) : undefined;
+  if (home && mode === 'login')
+    return <Navigate to={next === home || next.startsWith(`${home}/`) ? next : home} replace />;
+  const signingIn = mode === 'login';
+  const title = signingIn
+    ? stage
+      ? 'Verify your sign-in'
+      : 'Sign in to Busync'
+    : mode === 'activate'
+    ? 'Activate your account'
+    : 'Reset your password';
 
   return (
-    <section className="start">
-      <h1>
-        College
-        <br />
-        transportation
-      </h1>
-      <p className="intro">Choose a portal to continue.</p>
-      <nav className="portal-links" aria-label="Busync portals">
-        <Link to="/student">
-          Student portal <span aria-hidden="true">↗</span>
-        </Link>
-        <Link to="/staff">
-          Staff portal <span aria-hidden="true">↗</span>
-        </Link>
-        <Link to="/admin">
-          Admin portal <span aria-hidden="true">↗</span>
-        </Link>
-      </nav>
-      <div className="service-state">
-        <span className="service-label">
-          <span className="service-dot" data-state={status} aria-hidden="true" />
-          {status === 'loading' ? (
-            <LoadingState message={label} />
+    <main id="main-content" className="sign-in" tabIndex={-1}>
+      <div className="sign-in-content">
+        <div className="sign-in-form">
+          <div className="auth-heading">
+            <h1>{title}</h1>
+            <p>
+              {signingIn
+                ? stage
+                  ? 'Enter the six-digit code from your authenticator.'
+                  : 'Use your institutional email to access your transport portal.'
+                : 'Enter the one-time code shared by your institution.'}
+            </p>
+          </div>
+          <Feedback error={action.error} notice={action.notice} loading={loading && !error} />
+          {done ? (
+            <Link to="/" className="button primary">
+              Go to sign in <span aria-hidden="true">→</span>
+            </Link>
           ) : (
-            <span role="status">{label}</span>
+            <form
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const fields = new FormData(event.currentTarget);
+                void action.run(
+                  async () => {
+                    if (!signingIn) {
+                      const password = String(fields.get('password'));
+                      if (password !== fields.get('confirm'))
+                        throw new ApiClientError('The passwords need to match.', 400);
+                      await apiRequest(
+                        mode === 'activate' ? '/auth/invitations/accept' : '/auth/password/reset',
+                        z.object({ accepted: z.boolean() }),
+                        json('POST', { code: String(fields.get('code')).trim(), password }),
+                      );
+                      setDone(true);
+                      return;
+                    }
+                    if (stage) {
+                      const result = await apiRequest(
+                        '/auth/mfa',
+                        sessionSchema,
+                        json('POST', {
+                          challenge: stage.challenge,
+                          code: String(fields.get('mfa')).trim(),
+                        }),
+                      );
+                      accept(result.data);
+                      return;
+                    }
+                    const result = await apiRequest(
+                      '/auth/login',
+                      loginResultSchema,
+                      json('POST', {
+                        email: fields.get('email'),
+                        password: fields.get('password'),
+                      }),
+                    );
+                    if ('challenge' in result.data) setStage(result.data);
+                    else accept(result.data);
+                  },
+                  signingIn ? undefined : 'Your password is ready. You can now sign in.',
+                );
+              }}
+            >
+              {!signingIn && (
+                <Field label="One-time code">
+                  <input name="code" defaultValue={code} autoComplete="off" required />
+                </Field>
+              )}
+              {signingIn && !stage && (
+                <Field label="Institutional email">
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="username"
+                    defaultValue={params.get('email') ?? ''}
+                    placeholder="you@college.edu"
+                    required
+                  />
+                </Field>
+              )}
+              {!stage && (
+                <Field
+                  label={signingIn ? 'Password' : 'New password'}
+                  hint={signingIn ? undefined : 'Use at least 12 characters.'}
+                >
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete={signingIn ? 'current-password' : 'new-password'}
+                    minLength={signingIn ? 1 : 12}
+                    maxLength={128}
+                    required
+                  />
+                </Field>
+              )}
+              {!signingIn && (
+                <Field label="Confirm password">
+                  <input
+                    name="confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    minLength={12}
+                    maxLength={128}
+                  />
+                </Field>
+              )}
+              {stage?.setupSecret && (
+                <div className="setup-box">
+                  <strong>Set up your authenticator</strong>
+                  <p>Add a time-based account in your authenticator app using this setup key.</p>
+                  <code>{stage.setupSecret}</code>
+                  {stage.setupUri && <a href={stage.setupUri}>Open authenticator</a>}
+                </div>
+              )}
+              {stage && (
+                <Field label="Verification code">
+                  <input
+                    name="mfa"
+                    autoFocus
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                  />
+                </Field>
+              )}
+              <button type="submit" className="button primary auth-button" disabled={action.busy}>
+                {action.busy
+                  ? 'Please wait…'
+                  : signingIn
+                  ? stage
+                    ? 'Verify and sign in'
+                    : 'Sign in'
+                  : 'Save password'}
+                <span aria-hidden="true">→</span>
+              </button>
+            </form>
           )}
-        </span>
-        {status === 'unavailable' && (
-          <button type="button" onClick={retry}>
-            Retry
-          </button>
-        )}
+          <div className="auth-links">
+            {signingIn ? (
+              stage ? (
+                <button className="text-button" type="button" onClick={() => setStage(undefined)}>
+                  Back to sign in
+                </button>
+              ) : (
+                <>
+                  <Link to="/activate">Have an invitation?</Link>
+                  <Link to="/reset">Reset password</Link>
+                </>
+              )
+            ) : (
+              <Link to="/">Back to sign in</Link>
+            )}
+          </div>
+        </div>
       </div>
-    </section>
+      <div className="sign-in-image">
+        <img
+          src="/campus-shuttle.webp"
+          alt="A college shuttle on a tree-lined campus road"
+          fetchPriority="high"
+        />
+      </div>
+    </main>
   );
 }
