@@ -47,7 +47,6 @@ export function Shell() {
         <header className="site-header">
           <div className="frame">
             <Brand to={session ? portal(session.principal.roles) : '/'} />
-            <span className="site-caption">College transportation</span>
           </div>
         </header>
       )}

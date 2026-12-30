@@ -158,6 +158,11 @@ test(
       'document.querySelector("input[name=email]") && !document.querySelector(".feedback.error")',
       'student sign-in form',
     );
+    assert.equal(await page.evaluate('document.querySelector(".sign-in img") === null'), true);
+    await page.until(
+      'document.querySelector(".auth-network")?.getBoundingClientRect().width > 100',
+      'responsive CSS route artwork',
+    );
     await click('button[aria-label="Show password"]');
     assert.equal(
       await page.evaluate('document.querySelector("input[name=password]").type'),

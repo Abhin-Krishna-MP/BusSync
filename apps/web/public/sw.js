@@ -1,5 +1,5 @@
 /* global self, caches, fetch, URL, Request */
-const cacheName = 'busync-shell-v2';
+const cacheName = 'busync-shell-v3';
 const shell = ['/', '/offline.html', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -55,12 +55,7 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  if (
-    !url.pathname.startsWith('/assets/') &&
-    !shell.includes(url.pathname) &&
-    url.pathname !== '/campus-shuttle.webp'
-  )
-    return;
+  if (!url.pathname.startsWith('/assets/') && !shell.includes(url.pathname)) return;
   event.respondWith(
     caches.open(cacheName).then(async (cache) => {
       const value = await cache.match(request);
