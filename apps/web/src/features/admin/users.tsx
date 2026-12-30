@@ -273,24 +273,34 @@ export function UsersPage() {
         <Feedback error={users.error} loading={users.loading} retry={users.reload} />
         {users.data?.length ? (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Roles</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Actions</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Name
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Roles
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Status
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {users.data.map((user) => (
-                  <tr key={user.id}>
-                    <td>
+                  <tr role="row" key={user.id}>
+                    <td role="cell">
                       <strong>{user.name}</strong>
                       <small>{user.email}</small>
                     </td>
-                    <td>{user.roles.map(label).join(', ')}</td>
-                    <td>
+                    <td role="cell" data-label="Roles">
+                      {user.roles.map(label).join(', ')}
+                    </td>
+                    <td role="cell" data-label="Status">
                       <Tag
                         tone={
                           user.status === 'active'
@@ -303,7 +313,7 @@ export function UsersPage() {
                         {label(user.status)}
                       </Tag>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Actions">
                       <div className="action-row">
                         <button
                           type="button"
@@ -549,23 +559,29 @@ function ImportStudents({ after }: { after: (result: z.output<typeof importSchem
       {preview && (
         <>
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Row</th>
-                  <th scope="col">Student</th>
-                  <th scope="col">Result</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Row
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Student
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Result
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {preview.rows.map((row) => (
-                  <tr key={row.row}>
-                    <td>{row.row}</td>
-                    <td>
+                  <tr role="row" key={row.row}>
+                    <td role="cell">{row.row}</td>
+                    <td role="cell" data-label="Student">
                       {row.value?.name ?? '—'}
                       <small>{row.value?.email}</small>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Result">
                       <Tag tone={row.error ? 'amber' : 'green'}>{row.error ?? 'Ready'}</Tag>
                     </td>
                   </tr>

@@ -186,28 +186,40 @@ export function AuditPage() {
         <Feedback error={audit.error} loading={audit.loading} retry={audit.reload} />
         {audit.data?.length ? (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Action</th>
-                  <th scope="col">Actor / record</th>
-                  <th scope="col">Changed fields</th>
-                  <th scope="col">Time</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Action
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Actor / record
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Changed fields
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Time
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {audit.data.map((item) => (
-                  <tr key={item.id}>
-                    <td>
+                  <tr role="row" key={item.id}>
+                    <td role="cell">
                       <strong>{item.action.split('.').map(label).join(' · ')}</strong>
                       {item.reason && <small>{item.reason}</small>}
                     </td>
-                    <td>
+                    <td role="cell" data-label="Actor / record">
                       <code>{item.actorId}</code>
                       <small>{item.targetId}</small>
                     </td>
-                    <td>{item.changedFields.join(', ')}</td>
-                    <td>{dateLabel(item.timestamp, true)}</td>
+                    <td role="cell" data-label="Changed fields">
+                      {item.changedFields.join(', ')}
+                    </td>
+                    <td role="cell" data-label="Time">
+                      {dateLabel(item.timestamp, true)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

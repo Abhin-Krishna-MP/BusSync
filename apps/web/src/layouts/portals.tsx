@@ -1,13 +1,10 @@
-import type { UserRole } from '@busync/contracts';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect } from 'react';
 import { RequireRole } from '../router/require-role';
 import { useIdentity } from '../features/identity/session';
 import { Feedback, label, useAction } from '../components/workspace';
 import { Brand } from './shell';
-
-type WebRole = Exclude<UserRole, 'driver'>;
-type NavItem = [string, string, string, string?];
+import { MobileNavigation, type NavItem, type WebRole } from './mobile-navigation';
 const communication: NavItem[] = [
   ['communities', 'Communities', '◎'],
   ['announcements', 'Announcements', '◇'],
@@ -44,14 +41,12 @@ function Workspace({ role }: { role: WebRole }) {
   const { session, logout } = useIdentity();
   const action = useAction();
   const location = useLocation();
-  const [menuPath, setMenuPath] = useState('');
   useEffect(() => {
     document.getElementById('main-content')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }, [location.pathname]);
   if (!session) return null;
   const base = `/${role}`;
-  const menuOpen = menuPath === location.pathname;
   const items = navigation[role].filter(
     ([, , , capability]) =>
       !capability ||
@@ -68,29 +63,24 @@ function Workspace({ role }: { role: WebRole }) {
 
   return (
     <div className="workspace">
+      <MobileNavigation
+        role={role}
+        items={items}
+        roles={session.principal.roles}
+        name={name}
+        initials={initials}
+        signingOut={action.busy}
+        signOut={() => void action.run(logout)}
+      />
       <aside className="sidebar">
         <div className="sidebar-brand">
           <Brand to={base} />
-          <button
-            type="button"
-            className="button secondary menu-toggle"
-            aria-expanded={menuOpen}
-            aria-controls="portal-navigation"
-            onClick={() => setMenuPath(menuOpen ? '' : location.pathname)}
-          >
-            {menuOpen ? 'Close menu' : 'Menu'}
-          </button>
         </div>
-        <div className={`sidebar-body ${menuOpen ? 'menu-open' : ''}`} id="portal-navigation">
+        <div className="sidebar-body">
           <div className="workspace-label">{label(role)} portal</div>
           <nav className="workspace-links" aria-label={`${label(role)} navigation`}>
             {items.map(([path, name, icon]) => (
-              <NavLink
-                key={path}
-                end={!path}
-                to={path ? `${base}/${path}` : base}
-                onClick={() => setMenuPath('')}
-              >
+              <NavLink key={path} end={!path} to={path ? `${base}/${path}` : base}>
                 <span className="nav-icon" aria-hidden="true">
                   {icon}
                 </span>

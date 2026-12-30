@@ -216,32 +216,44 @@ export function AssignmentsPage() {
         />
         {assignments.data?.length ? (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Student</th>
-                  <th scope="col">Service and stop</th>
-                  <th scope="col">Direction</th>
-                  <th scope="col">Effective period</th>
-                  <th scope="col">Actions</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Student
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Service and stop
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Direction
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Effective period
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {assignments.data.map((row) => {
                   const stop = options.data?.services
                     .find(({ id }) => id === row.serviceId)
                     ?.stops[row.direction]?.find(({ id }) => id === row.stopId);
                   return (
-                    <tr key={row.id}>
-                      <td>
+                    <tr role="row" key={row.id}>
+                      <td role="cell">
                         <strong>{row.studentName ?? row.studentId}</strong>
                       </td>
-                      <td>
+                      <td role="cell" data-label="Service and stop">
                         {serviceName(row.serviceId)}
                         <small>{stop?.name ?? 'Stop unavailable'}</small>
                       </td>
-                      <td>{label(row.direction)}</td>
-                      <td>
+                      <td role="cell" data-label="Direction">
+                        {label(row.direction)}
+                      </td>
+                      <td role="cell" data-label="Effective period">
                         {dateLabel(row.activeFrom)}
                         <small>
                           {row.archived || row.archivedAt
@@ -251,7 +263,7 @@ export function AssignmentsPage() {
                             : 'Ongoing'}
                         </small>
                       </td>
-                      <td>
+                      <td role="cell" data-label="Actions">
                         {!row.archived &&
                           !row.archivedAt &&
                           (!row.activeTo || row.activeTo >= localDay()) && (

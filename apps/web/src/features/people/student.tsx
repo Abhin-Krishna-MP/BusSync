@@ -44,7 +44,7 @@ export function StudentHome() {
         title={`Hello, ${session?.profile.name.split(' ')[0] ?? 'there'}`}
         description={`${dateLabel(localDay())} · Campus transport`}
       />
-      <Feedback loading={transport.loading} error={transport.error} retry={transport.reload} />
+      <Feedback error={transport.error} retry={transport.reload} />
       {pinned && (
         <Link
           to={`/student/announcements?notice=${pinned.id}`}
@@ -75,18 +75,28 @@ export function StudentHome() {
               : 'No upcoming journey'}
           </h2>
           {upcoming ? (
-            <div className="journey-detail">
-              <span className="route-point" aria-hidden="true" />
-              <div>
-                <strong>{stop?.stopName ?? 'Pickup stop pending'}</strong>
-                <p>
-                  {label(upcoming.direction)} ·{' '}
-                  {upcoming.status === 'cancelled'
-                    ? 'Cancelled'
-                    : `Scheduled ${timeLabel(upcoming.plannedStartAt)}`}{' '}
-                  · {dateLabel(upcoming.serviceDate)}
-                </p>
+            <div className="journey-route">
+              <div className="journey-detail">
+                <span className="route-point" aria-hidden="true" />
+                <div>
+                  <p>Pickup stop</p>
+                  <strong>{stop?.stopName ?? 'Pickup stop pending'}</strong>
+                </div>
               </div>
+              <dl className="journey-timing">
+                <div>
+                  <dt>Scheduled departure</dt>
+                  <dd>
+                    {upcoming.status === 'cancelled'
+                      ? 'Cancelled'
+                      : timeLabel(upcoming.plannedStartAt)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{label(upcoming.direction)} service</dt>
+                  <dd>{dateLabel(upcoming.serviceDate)}</dd>
+                </div>
+              </dl>
             </div>
           ) : (
             <p>
@@ -97,7 +107,14 @@ export function StudentHome() {
                 : 'Contact the transport office if you need a bus assignment.'}
             </p>
           )}
-          <Link className="button journey-button" to="/student/leave">
+          <Link
+            className="button journey-button"
+            to={
+              upcoming
+                ? `/student/leave?date=${upcoming.serviceDate}&direction=${upcoming.direction}`
+                : '/student/leave'
+            }
+          >
             Report non-travel <span aria-hidden="true">→</span>
           </Link>
         </section>
@@ -135,7 +152,9 @@ export function StudentHome() {
         </Panel>
       </div>
       <Panel title="Your assigned services">
-        {transport.data?.assignments.length ? (
+        {transport.loading ? (
+          <Feedback loading />
+        ) : transport.data?.assignments.length ? (
           <div className="assignment-cards">
             {transport.data.assignments.map((row) => (
               <article key={row.id}>

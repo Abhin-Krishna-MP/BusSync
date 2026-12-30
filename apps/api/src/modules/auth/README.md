@@ -4,18 +4,19 @@ Busync’s identity, people, and communication APIs live in the Developer B modu
 
 ## Run the preview
 
-Use the Node version in the repository’s `.nvmrc`, install workspace dependencies, and run `npm run build:shared`. The preview requires a local MongoDB replica set because leave, boarding, announcements, imports, and audit writes use transactions.
+Use the Node version in the repository’s `.nvmrc` and install workspace dependencies. The preview writes synthetic records to a local MongoDB replica set because leave, boarding, announcements, imports, and audit writes use transactions.
 
-Start the preview API from the repository root. Adjust the example port to match your MongoDB instance. Keep the same preview key between restarts if you reuse the database.
+Start the web app and its seeded API together from the repo root.
 
 ```bash
-export MONGODB_URI='mongodb://127.0.0.1:27017/busync_preview_local?replicaSet=rs0'
-export BUSYNC_PREVIEW_KEY="$(openssl rand -hex 32)"
-export BUSYNC_PREVIEW_PASSWORD='local synthetic passphrase only'
-node --import tsx tests/people/preview.ts
+npm run dev:demo -w @busync/web
 ```
 
-Run `npm run dev:web` in another terminal and open `http://localhost:5173`. The preview provisions synthetic accounts at `student@busync.example`, `staff@busync.example`, `admin@busync.example`, and `driver@busync.example`. Use the preview passphrase to sign in. The administrator enrolls an authenticator on first use. The preview includes fictional services and trips and accepts loopback connections with a database named `busync_preview_*`. If the API uses a different port, set `BUSYNC_DEV_API_PORT` for Vite.
+Open [Busync on localhost](http://localhost:5173). Use the password `BusyncDemo2026!` with `student@busync.example`, `staff@busync.example`, or `admin@busync.example`. The administrator enrolls an authenticator on first use. The demo also provisions `driver@busync.example` for driver API testing. The accounts and services are synthetic.
+
+The demo listens on API port 3017 and uses `busync_preview_local` on the loopback MongoDB port 27017. For a different MongoDB port, set `BUSYNC_DEMO_MONGODB_URI` in the environment or the gitignored root `.env.local`. Use a loopback address and a database named `busync_preview_*`. Set `BUSYNC_DEV_API_PORT` and `BUSYNC_DEMO_WEB_PORT` if either port is occupied. The launcher stores the demo MFA key in the gitignored `data/` directory. To use a custom demo password, set `BUSYNC_PREVIEW_PASSWORD` and use a fresh demo database.
+
+The normal Vite app proxies `/api/v1` to `BUSYNC_DEV_API_PORT`, then `API_PORT`, then 3017. Use `VITE_API_URL` when connecting to an explicitly configured API endpoint. The demo command uses the same-origin proxy.
 
 Run `npm run lint`, `npm run typecheck`, and `npm run build`. To include the transactional HTTP workflow test, set `BUSYNC_TEST_MONGODB_URI` before running `npm test`. The test creates and removes its own `busync_test_*` database.
 
