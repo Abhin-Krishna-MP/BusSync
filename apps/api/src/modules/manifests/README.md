@@ -1,5 +1,5 @@
 # Manifests
 
-Developer B. Planned. Own per-trip expected rider and boarding records. Export transaction-aware trip manifest creation and scoped read/update APIs for staff and the driver app.
+Trip snapshots of expected riders, leave intent, independent boarding history, stop filtering, and finalization.
 
-Requirements — ATT-01–03.
+See the [Developer B integration guide](../auth/README.md).

@@ -1,5 +1,5 @@
 # Communities
 
-Developer B. Planned. Own private service communities, membership, messages and moderation. Export transaction-aware community provisioning and membership changes. Revoke old access promptly.
+Private service communities, membership checks, discussion mode, durable text messages, moderation, and read state.
 
-Requirements — COMM-01–04.
+See the [Developer B integration guide](../auth/README.md).

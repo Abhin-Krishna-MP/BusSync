@@ -1,5 +1,5 @@
 # Announcements
 
-Developer B. Planned. Own targeted notices and announcement lifecycle. Provide an authorized publish interface for A’s disruption workflows, and emit events after persistence.
+Scoped audience previews, drafts, publication and durable inbox fan-out, pinning, expiry, and retraction.
 
-Requirements — ANN-01–02.
+See the [Developer B integration guide](../auth/README.md).

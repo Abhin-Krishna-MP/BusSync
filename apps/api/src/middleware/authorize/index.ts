@@ -20,3 +20,11 @@ export function authorize(check?: PermissionCheck): RequestHandler {
     next();
   };
 }
+
+/** Scope a transport resource using B's current authorization and assignment resolver. */
+export function forService(resolve: (principal: Principal, serviceId: string) => Promise<boolean>) {
+  return authorize(
+    async (principal, request) =>
+      typeof request.params.serviceId === 'string' && resolve(principal, request.params.serviceId),
+  );
+}

@@ -1,5 +1,5 @@
 # Assignments
 
-Developer B. Planned. Own direction-specific student assignments and change requests. Export date-effective assignment and scope decisions. Use A’s transport queries for stop, service and capacity validation.
+Direction-specific assignments, effective dates, change requests, transactional archive and reassignment, and the scoped transport query interface.
 
-Requirements — ASSIGN-01–03.
+See the [Developer B integration guide](../auth/README.md).

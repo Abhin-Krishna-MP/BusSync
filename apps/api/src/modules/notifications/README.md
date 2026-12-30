@@ -1,5 +1,5 @@
 # Notifications
 
-Developer B. Planned. Own notification preferences, durable inbox records and push device registrations. Consume transport/engagement events and call B’s push infrastructure after persistence.
+Recipient-scoped inbox, read state, FCM device registration and revocation, and retryable delivery of operational notices.
 
-Requirements — NOTIF-01–03.
+See the [Developer B integration guide](../auth/README.md).

@@ -1,4 +1,9 @@
-import { API_BASE_PATH, apiErrorSchema, apiResponseSchema } from '@busync/contracts';
+import {
+  API_BASE_PATH,
+  apiErrorSchema,
+  apiResponseSchema,
+  type ApiResponse,
+} from '@busync/contracts';
 import type { z } from 'zod';
 import { loadPublicConfig } from './env';
 
@@ -15,8 +20,7 @@ export async function apiRequest<T extends z.ZodType>(
   init: RequestInit = {},
 ) {
   const { VITE_API_URL } = loadPublicConfig();
-  const apiBase =
-    VITE_API_URL ?? (import.meta.env.DEV ? `http://127.0.0.1:3000${API_BASE_PATH}` : API_BASE_PATH);
+  const apiBase = VITE_API_URL ?? API_BASE_PATH;
   const base = new URL(`${apiBase.replace(/\/+$/, '')}/`, window.location.origin);
   const url = new URL(`.${path}`, base);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) {
@@ -29,6 +33,7 @@ export async function apiRequest<T extends z.ZodType>(
     ...init,
     headers,
     credentials: 'include',
+    cache: 'no-store',
     redirect: 'error',
   });
   const payload: unknown = await response.json().catch(() => undefined);
@@ -47,5 +52,5 @@ export async function apiRequest<T extends z.ZodType>(
   if (!result.success) {
     throw new ApiClientError('The API returned an unexpected response.', response.status);
   }
-  return result.data;
+  return result.data as ApiResponse<z.output<T>>;
 }

@@ -5,3 +5,76 @@ export const boardingStateSchema = z.enum(['unconfirmed', 'boarded', 'not_boarde
 
 export type LeaveState = z.infer<typeof leaveStateSchema>;
 export type BoardingState = z.infer<typeof boardingStateSchema>;
+
+export const announcementSeveritySchema = z.enum(['info', 'warning', 'critical']);
+export const communityModeSchema = z.enum(['discussion', 'announcements_only']);
+export const leaveReasonSchema = z.enum(['personal', 'academic', 'other']);
+export const leaveReportSchema = z.object({
+  id: z.string(),
+  serviceDate: z.iso.date(),
+  direction: z.enum(['morning', 'evening']),
+  serviceId: z.string(),
+  state: leaveStateSchema,
+  reasonCategory: leaveReasonSchema.optional(),
+  reportedAt: z.iso.datetime(),
+  editable: z.boolean().optional(),
+});
+export const manifestRowSchema = z.object({
+  studentId: z.string(),
+  stopId: z.string(),
+  name: z.string(),
+  leaveState: leaveStateSchema,
+  boardingState: boardingStateSchema,
+  version: z.number().int(),
+});
+export const manifestCountsSchema = z.object({
+  expected: z.number(),
+  notTravelling: z.number(),
+  unconfirmed: z.number(),
+  boarded: z.number(),
+  notBoarded: z.number(),
+});
+export const communitySchema = z.object({
+  id: z.string(),
+  serviceId: z.string(),
+  name: z.string(),
+  mode: communityModeSchema,
+  canWrite: z.boolean(),
+  canManage: z.boolean(),
+  lastReadAt: z.iso.datetime().optional(),
+  muted: z.boolean().optional(),
+  unread: z.boolean().optional(),
+});
+export const messageSchema = z.object({
+  id: z.string(),
+  authorName: z.string(),
+  text: z.string(),
+  createdAt: z.iso.datetime(),
+  state: z.enum(['visible', 'removed']),
+  reported: z.boolean().optional(),
+  own: z.boolean(),
+});
+export const announcementSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  severity: announcementSeveritySchema,
+  pinned: z.boolean(),
+  status: z.enum(['draft', 'published', 'retracted']),
+  effectiveAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  serviceIds: z.array(z.string()),
+  tripIds: z.array(z.string()),
+  audience: z.enum(['services', 'trips', 'fleet']),
+  delivery: z.enum(['draft', 'queued', 'inbox', 'retracted']),
+});
+export const notificationSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  message: z.string(),
+  createdAt: z.iso.datetime(),
+  readAt: z.iso.datetime().optional(),
+  severity: announcementSeveritySchema,
+  href: z.string(),
+  pushState: z.enum(['pending', 'accepted', 'failed', 'disabled']),
+});
