@@ -269,12 +269,15 @@ export function createAnnouncements(
     input: Input,
     id: string | undefined,
     request: string,
+    transportEventId?: string,
   ) {
     const selection = await targets(principal, input);
     const institutionId = institutionOf(principal);
     const saved = await storage.transaction(async (session) => {
       const records = await collection();
-      const existing = id ? await records.findOne({ _id: id, institutionId }, { session }) : null;
+      const key = id ?? transportEventId;
+      const existing = key ? await records.findOne({ _id: key, institutionId }, { session }) : null;
+      if (existing && transportEventId) return existing;
       if (id && !existing) throw missing();
       if (existing && !canEdit(principal, existing)) throw forbidden();
       if (existing?.status === 'published') return existing;
@@ -282,7 +285,7 @@ export function createAnnouncements(
       const now = new Date();
       const { serviceIds, tripIds } = selection;
       const row: Announcement = {
-        _id: existing?._id ?? newId(),
+        _id: existing?._id ?? transportEventId ?? newId(),
         institutionId,
         ...input,
         serviceIds,
@@ -310,7 +313,7 @@ export function createAnnouncements(
       );
       return row;
     });
-    await event(saved, 'published');
+    if (saved.status === 'published') await event(saved, 'published');
     return saved;
   }
 

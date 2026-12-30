@@ -13,12 +13,14 @@ const communication: NavItem[] = [
 const navigation: Record<WebRole, NavItem[]> = {
   student: [
     ['', 'Overview', '⌂'],
+    ['track', 'Track my bus', '↝'],
     ['leave', 'My leave', '□'],
     ...communication,
     ['profile', 'My profile', '◉'],
   ],
   staff: [
     ['', 'Overview', '⌂'],
+    ['transport', 'Fleet operations', '↝'],
     ['manifests', 'Trip manifests', '▤', ['attendance.manage', 'leave.manage']],
     ['assignments', 'Student assignments', '↝', 'assignments.manage'],
     ...communication,
@@ -27,6 +29,7 @@ const navigation: Record<WebRole, NavItem[]> = {
   ],
   admin: [
     ['', 'Overview', '⌂'],
+    ['transport', 'Fleet operations', '↝'],
     ['users', 'Users & roles', '◉'],
     ['assignments', 'Assignments', '↝'],
     ['manifests', 'Trip manifests', '▤'],

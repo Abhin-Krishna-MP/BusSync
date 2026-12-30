@@ -8,8 +8,11 @@ import { requestContext } from './middleware/request-context.js';
 import { healthRouter } from './modules/health/index.js';
 import { HttpError } from './utils/http.js';
 
+import type { createRuntime } from './workflows/runtime.js';
+
 interface AppOptions {
   config: ApiConfig;
+  runtime?: ReturnType<typeof createRuntime>;
   checkDatabase: () => Promise<void>;
 }
 
@@ -20,7 +23,13 @@ export function createApp(options?: AppOptions, app: Express = express()) {
 
   if (options) {
     app.use(webCors(options.config.WEB_ALLOWED_ORIGINS));
-    app.use(API_BASE_PATH, express.json({ limit: '64kb' }), healthRouter(options.checkDatabase));
+    app.use(API_BASE_PATH, express.json({ limit: '64kb' }));
+    const runtime = options.runtime;
+    if (runtime?.people) {
+      app.use(API_BASE_PATH, runtime.people.publicRouter, runtime.people.protectedRouter);
+    }
+    if (runtime) app.use(API_BASE_PATH, runtime.router);
+    app.use(API_BASE_PATH, healthRouter(options.checkDatabase));
     app.use(notFound);
   } else {
     app.use(() => {
