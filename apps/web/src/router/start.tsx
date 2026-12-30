@@ -61,13 +61,29 @@ export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset
   const title = signingIn
     ? stage
       ? 'Verify your sign-in'
-      : 'Sign in to Busync'
+      : 'Sign in'
     : mode === 'activate'
     ? 'Activate your account'
     : 'Reset your password';
 
   return (
     <main id="main-content" className="sign-in" tabIndex={-1}>
+      <div className="auth-visual">
+        <p className="auth-visual-title">
+          Campus
+          <br />
+          transport<span aria-hidden="true">.</span>
+        </p>
+        <div className="auth-network" aria-hidden="true">
+          <span className="network-line-subtle" />
+          <span className="network-line-blue" />
+          <span className="network-line-mint" />
+          <span className="network-node network-node-west" />
+          <span className="network-node network-node-mid" />
+          <span className="network-node network-node-east" />
+          <span className="network-node network-node-south" />
+        </div>
+      </div>
       <div className="sign-in-content">
         <div className="sign-in-form">
           <div className="auth-heading">
@@ -215,15 +231,6 @@ export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset
             )}
           </div>
         </div>
-      </div>
-      <div className="sign-in-image">
-        <img
-          src="/campus-shuttle.webp"
-          alt="A college shuttle on a tree-lined campus road"
-          fetchPriority="high"
-          width={746}
-          height={1120}
-        />
       </div>
     </main>
   );

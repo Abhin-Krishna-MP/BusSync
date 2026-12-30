@@ -1,20 +1,32 @@
 :root {
-  --color-background: #f3f5f0;
+  --color-background: #f0f4f6;
   --color-surface: #ffffff;
-  --color-ink: #172b21;
-  --color-muted: #506358;
-  --color-border: #d9e3d9;
-  --color-brand: #1b5438;
-  --color-brand-soft: #e5f0e5;
-  --color-brand-dark: #153e2a;
-  --color-lime: #e0f2bb;
-  --color-success: #1f6741;
+  --color-surface-soft: #f6f9fa;
+  --color-ink: #152632;
+  --color-muted: #4b5f6d;
+  --color-border: #d8e3e9;
+  --color-control: #acbec9;
+  --color-brand: #14604f;
+  --color-brand-soft: #e3f2eb;
+  --color-brand-dark: #104739;
+  --color-accent: #cff3a6;
+  --color-focus: #197961;
+
+  --color-rail: #0e1b29;
+  --color-rail-elevated: #1b3141;
+  --color-rail-text: #f4faf9;
+  --color-rail-muted: #b2c4d0;
+  --color-rail-line: #345064;
+
+  --color-success: #1c644a;
   --color-warning: #775013;
   --color-error: #962c30;
-  --color-info: #245b79;
+  --color-info: #27597a;
 
-  --font-body: 'DM Sans', 'Avenir Next', system-ui, sans-serif;
-  --font-display: 'DM Sans', 'Avenir Next', system-ui, sans-serif;
+  --font-body: 'Manrope', system-ui, sans-serif;
+  --font-display: 'Space Grotesk', 'Manrope', system-ui, sans-serif;
+  --shadow-panel: 0 1px 2px rgb(16 43 60 / 4%), 0 12px 32px rgb(23 48 67 / 4%);
+  --shadow-elevated: 0 24px 64px rgb(28 52 70 / 12%), 0 2px 6px rgb(28 52 70 / 5%);
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -23,8 +35,8 @@
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-12: 3rem;
-  --radius-sm: 0.55rem;
-  --radius-md: 1rem;
+  --radius-sm: 0.65rem;
+  --radius-md: 1.1rem;
   --radius-lg: 1.55rem;
   --breakpoint-tablet: 48rem;
   --breakpoint-desktop: 64rem;
