@@ -1,4 +1,10 @@
-import type { Principal, TravelDirection, TripStatus } from '@busync/contracts';
+import type {
+  JourneyPresentation,
+  OperationsPresentation,
+  Principal,
+  TravelDirection,
+  TripStatus,
+} from '@busync/contracts';
 import type { Transaction } from '../users/storage.js';
 
 export interface TransportStop {
@@ -22,11 +28,13 @@ export interface TripSnapshot {
   status: TripStatus;
   plannedStartAt: string;
   stopIds: string[];
+  presentation?: JourneyPresentation;
 }
 
 export interface TransportQueries {
+  operationsOverview?(institutionId: string): Promise<OperationsPresentation | null>;
   services(institutionId: string): Promise<TransportService[]>;
-  trip(institutionId: string, tripId: string): Promise<TripSnapshot | null>;
+  trip(institutionId: string, tripId: string, session?: Transaction): Promise<TripSnapshot | null>;
   trips(
     institutionId: string,
     serviceId: string,
@@ -39,7 +47,12 @@ export interface TransportQueries {
   ): Promise<TripSnapshot[]>;
   upcoming?(principal: Principal): Promise<TripSnapshot[]>;
   driverServices?(institutionId: string, driverId: string, date: string): Promise<string[]>;
-  boardingAllowed(trip: TripSnapshot): Promise<boolean>;
+  driverPostingAllowed?(
+    institutionId: string,
+    driverId: string,
+    serviceId: string,
+  ): Promise<boolean>;
+  boardingAllowed(trip: TripSnapshot, session?: Transaction): Promise<boolean>;
   validateAssignment(input: {
     institutionId: string;
     serviceId: string;

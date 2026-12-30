@@ -1,12 +1,20 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { directionSchema, entityIdSchema, serviceDateSchema } from '@busync/contracts';
+import {
+  directionSchema,
+  entityIdSchema,
+  journeyPresentationSchema,
+  operationsPresentationSchema,
+  serviceDateSchema,
+  tripStatusSchema,
+} from '@busync/contracts';
 import { validate } from '../../middleware/validate.js';
 import { sendData } from '../../utils/http.js';
 import type { TransportQueries, TripSnapshot } from '../assignments/transport.js';
 import type { Audit } from '../audit/index.js';
-import { counts, type Manifests } from '../manifests/index.js';
+import { canReadManifest, type Manifests } from '../manifests/index.js';
 import { csvCell } from '../users/csv.js';
+import type { Notifications } from '../notifications/index.js';
 import type { Users } from '../users/index.js';
 import {
   actor,
@@ -23,6 +31,7 @@ const range = z.strictObject({
   to: serviceDateSchema,
   serviceId: entityIdSchema.optional(),
   direction: directionSchema.optional(),
+  status: tripStatusSchema.optional(),
 });
 
 export function createReports(
@@ -30,6 +39,7 @@ export function createReports(
   people: Users,
   manifests: Manifests,
   audit: Audit,
+  notifications: Notifications,
   transport?: TransportQueries,
 ) {
   const router = Router();
@@ -87,20 +97,27 @@ export function createReports(
         }
       }
     }
-    if (trips.length > 500) throw conflict('Narrow the report to at most 500 journeys.');
-    trips.sort((a, b) => b.trip.plannedStartAt.localeCompare(a.trip.plannedStartAt));
-    const rows = [];
-    for (const { service, trip } of trips) {
-      const manifest = await manifests.hasManifest(trip);
-      rows.push({
+    const matching = trips.filter(({ trip }) => !input.status || trip.status === input.status);
+    if (matching.length > 500) throw conflict('Narrow the report to at most 500 journeys.');
+    matching.sort((a, b) => b.trip.plannedStartAt.localeCompare(a.trip.plannedStartAt));
+    const summaries = await manifests.summariesFor(
+      institutionId,
+      matching.map(({ trip }) => trip.id),
+    );
+    const rows = matching.map(({ service, trip }) => {
+      const details = journeyPresentationSchema.safeParse(trip.presentation);
+      return {
         tripId: trip.id,
         service,
         date: trip.serviceDate,
         direction: trip.direction,
         status: trip.status,
-        counts: manifest ? counts(await manifests.list(trip)) : null,
-      });
-    }
+        counts: summaries.get(trip.id) ?? null,
+        delayMinutes: details.data?.reportedDelayMinutes ?? null,
+        locationState: details.data?.locationState ?? null,
+        disruptionState: details.data?.disruptionState ?? null,
+      };
+    });
     return { connected: true, rows };
   }
 
@@ -114,7 +131,7 @@ export function createReports(
       }),
       request.query,
     );
-    assertManage(principal, 'attendance.manage', params.serviceId);
+    if (!canReadManifest(principal, params.serviceId)) throw forbidden();
     const institutionId = institutionOf(principal);
     const rows =
       (await transport?.trips(institutionId, params.serviceId, params.date, params.direction)) ??
@@ -144,6 +161,9 @@ export function createReports(
       'Service date',
       'Direction',
       'Trip status',
+      'Reported delay (minutes)',
+      'Location state',
+      'Disruption state',
       'Expected',
       'Reported non-travel',
       'Boarded',
@@ -157,6 +177,9 @@ export function createReports(
         row.date,
         row.direction,
         row.status,
+        row.delayMinutes ?? '',
+        row.locationState ?? '',
+        row.disruptionState ?? '',
         row.counts?.expected ?? '',
         row.counts?.notTravelling ?? '',
         row.counts?.boarded ?? '',
@@ -184,12 +207,21 @@ export function createReports(
     if (!principal.roles.includes('admin')) throw forbidden();
     const institutionId = institutionOf(principal);
     const db = await people.users();
-    const [users, invited, services] = await Promise.all([
+    const [users, invited, services, transportOverview, delivery] = await Promise.all([
       db.countDocuments({ institutionId, status: 'active' }),
       db.countDocuments({ institutionId, status: 'invited' }),
       transport?.services(institutionId),
+      transport?.operationsOverview?.(institutionId),
+      notifications.deliverySummary(institutionId),
     ]);
-    sendData(response, { users, invited, services: services?.length ?? null, date: localDate() });
+    sendData(response, {
+      users,
+      invited,
+      services: services?.length ?? null,
+      date: localDate(),
+      transport: operationsPresentationSchema.safeParse(transportOverview).data ?? null,
+      delivery,
+    });
   });
 
   return { router };

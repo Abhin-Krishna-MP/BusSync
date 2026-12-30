@@ -1,4 +1,4 @@
-import { manifestCountsSchema } from '@busync/contracts';
+import { manifestCountsSchema, tripStatusSchema } from '@busync/contracts';
 import { useState } from 'react';
 import { z } from 'zod';
 import {
@@ -27,6 +27,9 @@ const reportsSchema = z.object({
       direction: z.string(),
       status: z.string(),
       counts: manifestCountsSchema.nullable(),
+      delayMinutes: z.number().nullish(),
+      locationState: z.string().nullish(),
+      disruptionState: z.string().nullish(),
     }),
   ),
 });
@@ -84,6 +87,16 @@ export function Reports() {
               <option value="evening">Evening</option>
             </select>
           </Field>
+          <Field label="Trip status">
+            <select name="status">
+              <option value="">All statuses</option>
+              {tripStatusSchema.options.map((status) => (
+                <option key={status} value={status}>
+                  {label(status)}
+                </option>
+              ))}
+            </select>
+          </Field>
           <div className="wide">
             <button className="button primary">Run report</button>
           </div>
@@ -123,35 +136,71 @@ export function Reports() {
         <Feedback error={action.error} notice={action.notice} />
         {report.data?.rows.length ? (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Journey</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Expected</th>
-                  <th scope="col">Non-travel</th>
-                  <th scope="col">Boarded</th>
-                  <th scope="col">Not boarded</th>
-                  <th scope="col">Unconfirmed</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Journey
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Status
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Service updates
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Expected
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Non-travel
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Boarded
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Not boarded
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Unconfirmed
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {report.data.rows.map((row) => (
-                  <tr key={row.tripId}>
-                    <td>
+                  <tr role="row" key={row.tripId}>
+                    <td role="cell">
                       <strong>{row.service}</strong>
                       <small>
                         {dateLabel(row.date)} · {label(row.direction)}
                       </small>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Status">
                       <Tag>{label(row.status)}</Tag>
                     </td>
-                    <td>{row.counts?.expected ?? '—'}</td>
-                    <td>{row.counts?.notTravelling ?? '—'}</td>
-                    <td>{row.counts?.boarded ?? '—'}</td>
-                    <td>{row.counts?.notBoarded ?? '—'}</td>
-                    <td>{row.counts?.unconfirmed ?? '—'}</td>
+                    <td role="cell" data-label="Service updates">
+                      {row.delayMinutes != null && <div>{row.delayMinutes} min reported delay</div>}
+                      {row.locationState && <div>{label(row.locationState)}</div>}
+                      {row.disruptionState && <div>Disruption {row.disruptionState}</div>}
+                      {row.delayMinutes == null &&
+                        !row.locationState &&
+                        !row.disruptionState &&
+                        '—'}
+                    </td>
+                    <td role="cell" data-label="Expected">
+                      {row.counts?.expected ?? '—'}
+                    </td>
+                    <td role="cell" data-label="Non-travel">
+                      {row.counts?.notTravelling ?? '—'}
+                    </td>
+                    <td role="cell" data-label="Boarded">
+                      {row.counts?.boarded ?? '—'}
+                    </td>
+                    <td role="cell" data-label="Not boarded">
+                      {row.counts?.notBoarded ?? '—'}
+                    </td>
+                    <td role="cell" data-label="Unconfirmed">
+                      {row.counts?.unconfirmed ?? '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import express from 'express';
 import helmet from 'helmet';
 import { API_BASE_PATH } from '@busync/contracts';
@@ -34,8 +35,32 @@ if (
   );
 }
 
-const fixture = createFixtureTransport();
+const now = new Date();
+const fixture = createFixtureTransport(now);
+const today = localDate(now);
+const morning = Date.parse(`${today}T08:15:00+05:30`);
+const date =
+  morning - now.getTime() > 45 * 60_000
+    ? today
+    : new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
+for (const [index, trip] of fixture.trips.entries()) {
+  trip.serviceDate = date;
+  trip.plannedStartAt = new Date(
+    `${date}T${trip.direction === 'morning' ? '08:15' : '16:30'}:00+05:30`,
+  ).toISOString();
+  trip.id = `4${date.replaceAll('-', '')}${String(index + 1).padStart(15, '0')}`;
+}
 const mongo = createMongo(config);
+const connection = await mongo.connect().catch(() => {
+  throw new Error(
+    'The preview could not reach MongoDB. Start a local replica set or update BUSYNC_DEMO_MONGODB_URI.',
+  );
+});
+const topology = await connection.db?.command({ hello: 1 });
+if (!topology?.setName || !topology.isWritablePrimary) {
+  await mongo.close();
+  throw new Error('The preview needs a writable local MongoDB replica set.');
+}
 const domain = createDeveloperB({
   connect: mongo.connect,
   mfaKey: Buffer.from(environment.BUSYNC_PREVIEW_KEY, 'hex'),
@@ -107,7 +132,7 @@ for (const service of fixture.services)
   await domain.ensureCommunity({ institutionId, serviceId: service.id, name: service.name });
 const admin = await domain.users.find(institutionId, adminId);
 if (!admin) throw new Error('Synthetic administrator is missing.');
-const assignments = (await mongo.connect()).db?.collection('assignments');
+const assignments = connection.db?.collection('assignments');
 await assignments?.updateOne(
   { _id: '120000000000000000000001' },
   {
@@ -125,7 +150,7 @@ await assignments?.updateOne(
 await domain.storage.transaction(async (session) => {
   await domain.ensureTripManifest(fixture.trips[0], session);
 });
-const notices = (await mongo.connect()).db?.collection('announcements');
+const notices = connection.db?.collection('announcements');
 if (!(await notices?.findOne({ institutionId, status: 'published' }))) {
   await domain.publishAnnouncement(
     toPrincipal(admin),
@@ -154,10 +179,11 @@ app.use(
   domain.protectedRouter,
 );
 app.use(notFound, handleError);
-const server = app.listen(config.API_PORT, config.API_HOST, () => {
-  console.info(`Developer B preview listening on http://${config.API_HOST}:${config.API_PORT}`);
-  console.info('Synthetic accounts are student, staff, admin and driver at @busync.example.');
-});
+const server = app.listen(config.API_PORT, config.API_HOST);
+await once(server, 'listening');
+console.info(`Developer B preview listening on http://${config.API_HOST}:${config.API_PORT}`);
+console.info('Synthetic accounts are student, staff, admin and driver at @busync.example.');
+process.send?.('busync-preview-ready');
 const stop = () => {
   domain.stopEvents?.();
   server.close(() => {

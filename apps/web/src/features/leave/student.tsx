@@ -1,5 +1,6 @@
-import { leaveReportSchema } from '@busync/contracts';
+import { leaveReportSchema, serviceDateSchema } from '@busync/contracts';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { z } from 'zod';
 import {
   Blank,
@@ -38,9 +39,16 @@ export function StudentLeave() {
   const institution = useResource('/institution', institutionSchema);
   const action = useAction();
   const historyAction = useAction();
-  const [from, setFrom] = useState(localDay);
-  const [to, setTo] = useState(localDay);
-  const [direction, setDirection] = useState('both');
+  const [params] = useSearchParams();
+  const requestedDate = serviceDateSchema.safeParse(params.get('date'));
+  const today = localDay();
+  const initialDate =
+    requestedDate.success && requestedDate.data >= today ? requestedDate.data : today;
+  const [from, setFrom] = useState(initialDate);
+  const [to, setTo] = useState(initialDate);
+  const [direction, setDirection] = useState(
+    params.get('direction') === 'evening' ? 'evening' : 'morning',
+  );
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<z.output<typeof previewSchema>>();
   const [editing, setEditing] = useState('');
@@ -66,7 +74,7 @@ export function StudentLeave() {
           </p>
         )}
         <form
-          className="form-grid"
+          className="form-grid leave-date-form"
           onSubmit={(event) => {
             event.preventDefault();
             setPreview(undefined);

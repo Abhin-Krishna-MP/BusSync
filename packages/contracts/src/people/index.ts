@@ -93,3 +93,19 @@ export const changeRequestSchema = z.object({
 export type UserProfile = z.infer<typeof userProfileSchema>;
 export type Capability = z.infer<typeof capabilitySchema>;
 export type UserSession = z.infer<typeof sessionSchema>;
+
+export const institutionPolicySchema = z.strictObject({
+  name: z.string().trim().min(1).max(100),
+  supportEmail: z.union([emailSchema, z.literal('')]),
+  supportPhone: z
+    .string()
+    .trim()
+    .regex(/^(?:\+?[0-9][0-9 ()-]{5,30})?$/)
+    .default(''),
+  leaveCutoffMinutes: z.number().int().min(0).max(1440),
+  changeRequestsEnabled: z.boolean().default(true),
+  approachingAlertsEnabled: z.boolean().default(true),
+  approachingDistanceMeters: z.number().int().min(100).max(2000).default(800),
+  approachingEtaSeconds: z.number().int().min(30).max(600).default(180),
+  approachingFreshnessSeconds: z.number().int().min(15).max(120).default(45),
+});

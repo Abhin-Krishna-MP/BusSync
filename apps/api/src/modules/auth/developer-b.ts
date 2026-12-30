@@ -9,12 +9,13 @@ import type { TransportQueries } from '../assignments/transport.js';
 import { createAudit } from '../audit/index.js';
 import { createCommunities } from '../communities/index.js';
 import { createLeave } from '../leave/index.js';
-import { createManifests } from '../manifests/index.js';
+import { canReadManifest, createManifests } from '../manifests/index.js';
 import { createNotifications } from '../notifications/index.js';
 import { createReports } from '../reports/index.js';
 import { createUsers, toPrincipal } from '../users/index.js';
-import { canManage, createStorage } from '../users/storage.js';
+import { canManage, createStorage, type Transaction } from '../users/storage.js';
 import { createIdentity } from './index.js';
+import { createAccessEvents } from './access-events.js';
 
 interface DomainOptions {
   connect: () => Promise<Connection>;
@@ -25,6 +26,7 @@ interface DomainOptions {
   now?: () => Date;
   events?: {
     publish(event: EventEnvelope): Promise<void>;
+    stage?(event: EventEnvelope, session: Transaction): Promise<void>;
     subscribe(handler: (event: EventEnvelope) => Promise<void>): () => void;
   };
 }
@@ -33,19 +35,6 @@ export function createDeveloperB(options: DomainOptions) {
   const { transport, push, events } = options;
   const storage = createStorage(options.connect);
   const audit = createAudit(storage);
-  const users = createUsers(
-    storage,
-    audit,
-    transport?.services
-      ? async (institutionId) =>
-          new Set((await transport.services(institutionId)).map(({ id }) => id))
-      : undefined,
-  );
-  const identity = createIdentity(storage, users, audit, {
-    key: options.mfaKey,
-    secureCookies: options.secureCookies,
-    now: options.now,
-  });
   const emit = async (event: EventEnvelope) => {
     try {
       await events?.publish(event);
@@ -55,7 +44,27 @@ export function createDeveloperB(options: DomainOptions) {
       );
     }
   };
-  const assignments = createAssignments(storage, users, audit, transport);
+  const changes = createAccessEvents(
+    events && {
+      publish: emit,
+      ...(events.stage && { stage: events.stage.bind(events) }),
+    },
+  );
+  const users = createUsers(
+    storage,
+    audit,
+    transport?.services
+      ? async (institutionId) =>
+          new Set((await transport.services(institutionId)).map(({ id }) => id))
+      : undefined,
+    changes,
+  );
+  const identity = createIdentity(storage, users, audit, {
+    key: options.mfaKey,
+    secureCookies: options.secureCookies,
+    now: options.now,
+  });
+  const assignments = createAssignments(storage, users, audit, transport, changes);
   const notifications = createNotifications(storage, users, assignments, transport, push);
   const manifests = createManifests(storage, assignments, users, audit, transport, emit);
   const leave = createLeave(
@@ -77,6 +86,8 @@ export function createDeveloperB(options: DomainOptions) {
     audit,
     emit,
     identity.throttle,
+    transport,
+    changes,
   );
   const announcements = createAnnouncements(
     storage,
@@ -86,8 +97,9 @@ export function createDeveloperB(options: DomainOptions) {
     notifications,
     emit,
     transport,
+    communities.serviceFor,
   );
-  const reports = createReports(storage, users, manifests, audit, transport);
+  const reports = createReports(storage, users, manifests, audit, notifications, transport);
   notifications.setLeaveCheck(leave.reported);
   notifications.setSessionCheck(
     async (device, tokenVersion) =>
@@ -136,6 +148,44 @@ export function createDeveloperB(options: DomainOptions) {
     );
   }
 
+  async function canSubscribeTrip(
+    principal: Principal,
+    tripId: string,
+    audience: 'tracking' | 'manifest',
+  ) {
+    const institutionId = principal.scope.institutionId;
+    const [user, trip] = await Promise.all([
+      users.find(institutionId, principal.userId),
+      transport?.trip(institutionId, tripId),
+    ]);
+    if (
+      user?.status !== 'active' ||
+      !trip ||
+      trip.institutionId !== institutionId ||
+      ['completed', 'cancelled'].includes(trip.status)
+    )
+      return false;
+    const current = toPrincipal(user);
+    if (current.roles.includes('driver') && trip.driverId === current.userId) return true;
+    if (audience === 'manifest') return canReadManifest(current, trip.serviceId);
+    if (
+      current.roles.includes('admin') ||
+      (current.roles.includes('staff') && current.scope.serviceIds.includes(trip.serviceId))
+    )
+      return true;
+    if (!current.roles.includes('student')) return false;
+    return (
+      await assignments.current(institutionId, current.userId, trip.serviceDate, trip.direction)
+    ).some((assignment) => assignment.serviceId === trip.serviceId);
+  }
+
+  async function findActiveDriver(institutionId: string, driverId: string, session?: Transaction) {
+    const driver = await users.find(institutionId, driverId, session);
+    return driver?.status === 'active' && driver.roles.includes('driver')
+      ? { id: driver._id, institutionId, name: driver.name, employeeId: driver.employeeId }
+      : null;
+  }
+
   const publicRouter = Router();
   publicRouter.use(identity.router, identity.logoutRouter(notifications.revokeSession));
 
@@ -172,7 +222,15 @@ export function createDeveloperB(options: DomainOptions) {
     reports.router,
   );
 
-  const stopEvents = events?.subscribe((event) => notifications.consume(event, options.now?.()));
+  async function consumeTransportEvent(event: EventEnvelope, now = options.now?.() ?? new Date()) {
+    if (event.type === 'trip.operational_notice.requested') {
+      await announcements.consumeOperationalNotice(event, now);
+    } else {
+      await notifications.consume(event, now);
+    }
+  }
+
+  const stopEvents = events?.subscribe(consumeTransportEvent);
   async function initialize() {
     await Promise.all(
       [
@@ -205,11 +263,13 @@ export function createDeveloperB(options: DomainOptions) {
     ensureCommunity: communities.ensureCommunity,
     archiveCommunity: communities.archiveCommunity,
     canSubscribeCommunity: communities.canSubscribe,
+    canSubscribeTrip,
+    findActiveDriver,
     ensureTripManifest: manifests.ensureTripManifest,
     finalizeTripManifest: manifests.finalizeTripManifest,
     publishAnnouncement: announcements.publish,
     dispatchPending: notifications.dispatchPending,
-    consumeTransportEvent: notifications.consume,
+    consumeTransportEvent,
     appendAudit: audit.append,
   };
 }

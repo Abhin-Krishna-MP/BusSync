@@ -78,3 +78,50 @@ export const notificationSchema = z.object({
   href: z.string(),
   pushState: z.enum(['pending', 'accepted', 'failed', 'disabled']),
 });
+
+/** The read-only transport projection consumed by the people and engagement portals. */
+export const journeyPresentationSchema = z.object({
+  serviceName: z.string().min(1).max(120).optional(),
+  stopName: z.string().min(1).max(120).optional(),
+  vehicleLabel: z.string().min(1).max(80).optional(),
+  locationState: z.enum(['awaiting_gps', 'live', 'stale', 'offline', 'ended']).optional(),
+  observedAt: z.iso.datetime().optional(),
+  reportedDelayMinutes: z.number().int().min(0).max(1440).optional(),
+  disruptionState: z.enum(['open', 'acknowledged', 'resolved']).optional(),
+  stopEta: z
+    .object({
+      stopId: z.string(),
+      earliest: z.iso.datetime(),
+      latest: z.iso.datetime(),
+    })
+    .optional(),
+});
+
+export const operationsPresentationSchema = z.object({
+  measuredAt: z.iso.datetime(),
+  vehicles: z.number().int().nonnegative().nullable(),
+  routes: z.number().int().nonnegative().nullable(),
+  activeTrips: z.number().int().nonnegative().nullable(),
+  staleTrips: z.number().int().nonnegative().nullable(),
+  disruptions: z
+    .array(
+      z.object({
+        id: z.string(),
+        serviceName: z.string(),
+        title: z.string(),
+        state: z.enum(['open', 'acknowledged', 'resolved']),
+        occurredAt: z.iso.datetime(),
+      }),
+    )
+    .max(20),
+});
+
+export type JourneyPresentation = z.output<typeof journeyPresentationSchema>;
+export type OperationsPresentation = z.output<typeof operationsPresentationSchema>;
+
+/** Payload for an operational notice requested by the trusted transport workflow. */
+export const operationalNoticeDataSchema = z.strictObject({
+  category: z.enum(['cancellation', 'delay', 'breakdown', 'route_change', 'vehicle_change']),
+  state: z.enum(['active', 'resolved']).default('active'),
+  delayMinutes: z.number().int().min(0).max(1440).optional(),
+});

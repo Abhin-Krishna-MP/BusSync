@@ -40,7 +40,11 @@ export async function apiRequest<T extends z.ZodType>(
   if (!response.ok) {
     const result = apiErrorSchema.safeParse(payload);
     throw new ApiClientError(
-      result.success ? result.data.error.message : 'The API request failed.',
+      result.success
+        ? result.data.error.message
+        : response.status === 404 || response.status >= 500
+        ? 'The Busync API is unavailable. Check the server connection and try again.'
+        : 'The request could not be completed.',
       response.status,
       result.success
         ? result.data.error.requestId

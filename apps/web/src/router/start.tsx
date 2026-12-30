@@ -1,5 +1,5 @@
 import { loginResultSchema, sessionSchema } from '@busync/contracts';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { Feedback, Field, useAction } from '../components/workspace';
@@ -7,8 +7,40 @@ import { json, useIdentity } from '../features/identity/session';
 import { apiRequest, ApiClientError } from '../lib/api-client';
 import { portal } from './require-role';
 
+function PasswordField({ signingIn }: { signingIn: boolean }) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{signingIn ? 'Password' : 'New password'}</label>
+      <div className="password-control">
+        <input
+          id={id}
+          name="password"
+          type={visible ? 'text' : 'password'}
+          autoComplete={signingIn ? 'current-password' : 'new-password'}
+          autoCapitalize="none"
+          spellCheck={false}
+          minLength={signingIn ? 1 : 12}
+          maxLength={128}
+          required
+        />
+        <button
+          type="button"
+          aria-controls={id}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+          onClick={() => setVisible((shown) => !shown)}
+        >
+          {visible ? 'Hide' : 'Show'}
+        </button>
+      </div>
+      {!signingIn && <small>Use at least 12 characters.</small>}
+    </div>
+  );
+}
+
 export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset' }) {
-  const { session, loading, error, accept } = useIdentity();
+  const { session, error, accept } = useIdentity();
   const location = useLocation();
   const [params] = useSearchParams();
   const [code] = useState(
@@ -48,14 +80,15 @@ export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset
                 : 'Enter the one-time code shared by your institution.'}
             </p>
           </div>
-          <Feedback error={action.error} notice={action.notice} loading={loading && !error} />
+          <Feedback error={action.error || error} notice={action.notice} />
           {done ? (
             <Link to="/" className="button primary">
               Go to sign in <span aria-hidden="true">→</span>
             </Link>
           ) : (
             <form
-              className="stack"
+              className="stack auth-form"
+              aria-busy={action.busy}
               onSubmit={(event) => {
                 event.preventDefault();
                 const fields = new FormData(event.currentTarget);
@@ -111,27 +144,15 @@ export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset
                     name="email"
                     type="email"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     defaultValue={params.get('email') ?? ''}
                     placeholder="you@college.edu"
                     required
                   />
                 </Field>
               )}
-              {!stage && (
-                <Field
-                  label={signingIn ? 'Password' : 'New password'}
-                  hint={signingIn ? undefined : 'Use at least 12 characters.'}
-                >
-                  <input
-                    name="password"
-                    type="password"
-                    autoComplete={signingIn ? 'current-password' : 'new-password'}
-                    minLength={signingIn ? 1 : 12}
-                    maxLength={128}
-                    required
-                  />
-                </Field>
-              )}
+              {!stage && <PasswordField signingIn={signingIn} />}
               {!signingIn && (
                 <Field label="Confirm password">
                   <input
@@ -200,6 +221,8 @@ export function Start({ mode = 'login' }: { mode?: 'login' | 'activate' | 'reset
           src="/campus-shuttle.webp"
           alt="A college shuttle on a tree-lined campus road"
           fetchPriority="high"
+          width={746}
+          height={1120}
         />
       </div>
     </main>

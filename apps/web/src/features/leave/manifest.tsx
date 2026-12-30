@@ -58,7 +58,7 @@ export function ManifestsPage() {
         {options.data?.connected === false ? (
           <Blank title="Transport trips are unavailable" />
         ) : (
-          <div className="form-grid">
+          <div className="form-grid manifest-trip-filters">
             <Field label="Service">
               <select
                 value={service}
@@ -158,6 +158,9 @@ export function ManifestPanel({
   const action = useAction();
   const [edit, setEdit] = useState<{ id: string; kind: 'boarding' | 'leave' }>();
   const { trip, rows, counts, finalized } = data;
+  const allowBoarding =
+    session?.principal.roles.includes('admin') ||
+    session?.principal.scope.capabilities.includes('attendance.manage');
   const allowLeave =
     session?.principal.roles.includes('admin') ||
     session?.principal.scope.capabilities.includes('leave.manage');
@@ -193,34 +196,46 @@ export function ManifestPanel({
         <Feedback error={action.error} notice={action.notice} />
         {rows.length ? (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Student</th>
-                  <th scope="col">Stop</th>
-                  <th scope="col">Travel intent</th>
-                  <th scope="col">Boarding</th>
-                  <th scope="col">Actions</th>
+            <table className="mobile-record-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Student
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Stop
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Travel intent
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Boarding
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {rows.map((row) => (
-                  <tr key={row.studentId}>
-                    <td>
+                  <tr role="row" key={row.studentId}>
+                    <td role="cell">
                       <strong>{row.name}</strong>
                     </td>
-                    <td>{stops.find(({ id }) => id === row.stopId)?.name ?? row.stopId}</td>
-                    <td>
+                    <td role="cell" data-label="Stop">
+                      {stops.find(({ id }) => id === row.stopId)?.name ?? row.stopId}
+                    </td>
+                    <td role="cell" data-label="Travel intent">
                       <Tag tone={row.leaveState === 'expected' ? 'green' : 'amber'}>
                         {label(row.leaveState)}
                       </Tag>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Boarding">
                       <Tag tone={row.boardingState === 'boarded' ? 'green' : 'neutral'}>
                         {label(row.boardingState)}
                       </Tag>
                     </td>
-                    <td>
+                    <td role="cell" data-label="Actions">
                       {!finalized &&
                         (edit?.id === row.studentId ? (
                           <form
@@ -298,15 +313,16 @@ export function ManifestPanel({
                           </form>
                         ) : (
                           <div className="action-row">
-                            {['ready', 'in_progress', 'interrupted'].includes(trip.status) && (
-                              <button
-                                type="button"
-                                className="text-button"
-                                onClick={() => setEdit({ id: row.studentId, kind: 'boarding' })}
-                              >
-                                Boarding
-                              </button>
-                            )}
+                            {allowBoarding &&
+                              ['ready', 'in_progress', 'interrupted'].includes(trip.status) && (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  onClick={() => setEdit({ id: row.studentId, kind: 'boarding' })}
+                                >
+                                  Boarding
+                                </button>
+                              )}
                             {allowLeave && (
                               <button
                                 type="button"

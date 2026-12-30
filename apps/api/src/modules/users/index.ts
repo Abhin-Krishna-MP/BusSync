@@ -4,13 +4,16 @@ import {
   capabilitySchema,
   emailSchema,
   entityIdSchema,
+  institutionPolicySchema,
   userRoleSchema,
+  type EventEnvelope,
   type UserProfile,
   type Principal,
 } from '@busync/contracts';
 import { validate } from '../../middleware/validate.js';
 import { sendData } from '../../utils/http.js';
 import { digest, token } from '../auth/secrets.js';
+import type { AccessEvents } from '../auth/access-events.js';
 import type { Audit } from '../audit/index.js';
 import { inspectCsv } from './csv.js';
 import {
@@ -68,15 +71,10 @@ const updateSchema = z.strictObject({
   ...z.object({ ...profileFields, ...scopeFields }).partial().shape,
   reason: reasonSchema,
 });
-const settingsSchema = z.strictObject({
-  name: nameSchema,
-  supportEmail: z.union([emailSchema, z.literal('')]),
-  leaveCutoffMinutes: z.number().int().min(0).max(1440),
-});
 const preferencesSchema = z.strictObject({ push: z.boolean(), approachingStop: z.boolean() });
 const csvSchema = z.strictObject({ csv: z.string().min(1).max(55_000) });
 
-interface Institution extends TenantRow, z.infer<typeof settingsSchema> {}
+interface Institution extends TenantRow, z.input<typeof institutionPolicySchema> {}
 export interface UserRow extends TenantRow, Omit<UserProfile, 'id'> {
   passwordHash?: string;
   tokenVersion: number;
@@ -138,6 +136,7 @@ export function createUsers(
   storage: Storage,
   audit: Audit,
   availableServices?: (institutionId: string) => Promise<Set<string>>,
+  accessEvents?: AccessEvents,
 ) {
   const users = storage.collection<UserRow>('users', [
     { key: { email: 1 }, unique: true },
@@ -177,17 +176,20 @@ export function createUsers(
     return (await users()).findOne({ _id: id, institutionId }, { session });
   }
 
-  function settings(institutionId: string): Promise<Institution> {
-    return institutions().then(
-      async (records) =>
-        (await records.findOne({ _id: institutionId })) ?? {
-          _id: institutionId,
-          institutionId,
-          name: 'Busync',
-          supportEmail: '',
-          leaveCutoffMinutes: 30,
-        },
-    );
+  async function settings(institutionId: string) {
+    const stored = await (await institutions()).findOne({ _id: institutionId });
+    const fields = {
+      name: stored?.name ?? 'Busync',
+      supportEmail: stored?.supportEmail ?? '',
+      supportPhone: stored?.supportPhone,
+      leaveCutoffMinutes: stored?.leaveCutoffMinutes ?? 30,
+      changeRequestsEnabled: stored?.changeRequestsEnabled,
+      approachingAlertsEnabled: stored?.approachingAlertsEnabled,
+      approachingDistanceMeters: stored?.approachingDistanceMeters,
+      approachingEtaSeconds: stored?.approachingEtaSeconds,
+      approachingFreshnessSeconds: stored?.approachingFreshnessSeconds,
+    };
+    return institutionPolicySchema.parse(fields);
   }
 
   function issueSetup(kind: 'invite' | 'reset') {
@@ -338,12 +340,20 @@ export function createUsers(
       fields.roles !== undefined ||
       fields.serviceIds !== undefined ||
       fields.capabilities !== undefined;
-    let result: UserProfile;
+    let result: { profile: UserProfile; accessEvent?: EventEnvelope };
     try {
       result = await storage.transaction(async (session) => {
+        const existing = await find(institutionOf(principal), id, session);
+        if (!existing) throw missing();
+        const changedRights = (['roles', 'serviceIds', 'capabilities'] as const).some((field) => {
+          const next = fields[field];
+          return (
+            next &&
+            (next.length !== existing[field].length ||
+              next.some((value: string) => !(existing[field] as string[]).includes(value)))
+          );
+        });
         if (rightsChanged) {
-          const existing = await find(institutionOf(principal), id, session);
-          if (!existing) throw missing();
           await validateScope(
             existing.institutionId,
             { ...existing, ...fields },
@@ -357,7 +367,7 @@ export function createUsers(
             _id: id,
             institutionId: institutionOf(principal),
           },
-          { $set: fields, ...(rightsChanged && { $inc: { tokenVersion: 1 } }) },
+          { $set: fields, ...(changedRights && { $inc: { tokenVersion: 1 } }) },
           { returnDocument: 'after', session },
         );
         if (!changed) throw missing();
@@ -370,13 +380,25 @@ export function createUsers(
           session,
           reason,
         );
-        return userProfile(changed);
+        const accessEvent = changedRights
+          ? await accessEvents?.stage(
+              {
+                institutionId: changed.institutionId,
+                userId: id,
+                reason: 'account',
+                version: changed.tokenVersion,
+              },
+              session,
+            )
+          : undefined;
+        return { profile: userProfile(changed), accessEvent };
       });
     } catch (error) {
       if (duplicate(error)) throw conflict('That student number or employee ID is already in use.');
       throw error;
     }
-    sendData(response, result);
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response, result.profile);
   });
 
   router.post('/users/:id/:action', async (request, response) => {
@@ -428,12 +450,25 @@ export function createUsers(
         session,
         reason,
       );
+      const accessEvent = await accessEvents?.stage(
+        {
+          institutionId: user.institutionId,
+          userId: id,
+          reason: 'account',
+          version: user.tokenVersion + 1,
+        },
+        session,
+      );
       return {
-        code: grant?.code,
-        status: grant ? (action === 'reinvite' ? 'invited' : user.status) : 'disabled',
+        accessEvent,
+        data: {
+          code: grant?.code,
+          status: grant ? (action === 'reinvite' ? 'invited' : user.status) : 'disabled',
+        },
       };
     });
-    sendData(response, result);
+    await accessEvents?.committed(result.accessEvent);
+    sendData(response, result.data);
   });
 
   router.post('/students/import/preview', async (request, response) => {
@@ -527,17 +562,16 @@ export function createUsers(
 
   router.get('/institution', async (_request, response) => {
     const policy = await settings(institutionOf(actor(response)));
-    sendData(response, {
-      name: policy.name,
-      supportEmail: policy.supportEmail,
-      leaveCutoffMinutes: policy.leaveCutoffMinutes,
-    });
+    sendData(response, policy);
   });
 
   router.patch('/institution', async (request, response) => {
     const principal = actor(response);
     admin(principal);
-    const policy = validate(settingsSchema, request.body);
+    const changes = validate(institutionPolicySchema.partial(), request.body);
+    const supplied = Object.fromEntries(
+      Object.entries(changes).filter(([field]) => Object.hasOwn(request.body, field)),
+    );
     const institutionId = institutionOf(principal);
     await storage.transaction(async (session) => {
       await (
@@ -545,7 +579,7 @@ export function createUsers(
       ).updateOne(
         { _id: institutionId },
         {
-          $set: { ...policy, institutionId },
+          $set: { ...supplied, institutionId },
         },
         { upsert: true, session },
       );
@@ -553,12 +587,12 @@ export function createUsers(
         principal,
         'institution.settings',
         institutionId,
-        Object.keys(policy),
+        Object.keys(supplied),
         response.locals.requestId,
         session,
       );
     });
-    sendData(response, policy);
+    sendData(response, await settings(institutionId));
   });
 
   router.patch('/me/profile', async (request, response) => {
